@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Plus, Menu, ArrowLeft, QrCode, UserCheck, Sun, Moon, WifiOff, RefreshCw, X, CheckCircle, AlertTriangle, Info } from 'lucide-react';
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { Plus, Menu, ArrowLeft, QrCode, UserCheck, Sun, Moon, WifiOff, RefreshCw, X, CheckCircle, AlertTriangle, Info, BookOpen } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Sidebar } from './components/Sidebar';
 import { Dashboard } from './components/Dashboard';
@@ -20,6 +20,7 @@ import { SpotsGrid } from './components/SpotsGrid';
 import { Store } from './components/Store';
 import { Audit } from './components/Audit';
 import { SpotRentals } from './components/SpotRentals';
+import { HelpGuide } from './components/HelpGuide';
 import { CheckInModal } from './components/CheckInModal';
 import { CheckOutModal } from './components/CheckOutModal';
 import { ResetAppModal } from './components/ResetAppModal';
@@ -52,6 +53,8 @@ import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
 import { getDeviceModules, DeviceModulesConfig } from './lib/deviceModules';
 import { getOfflineQueue, enqueueOfflineMutation, flushOfflineQueue } from './lib/offlineQueue';
 import { getRentalValidity } from './lib/rentalUtils';
+import { resolveEffectiveCategories } from './lib/financeUtils';
+import { GUIDE_MODULES, GuideLiveContext, GuideModuleId } from './lib/guideCatalog';
 
 const defaultPricing: Pricing = {
   bicycle: 5,
@@ -64,6 +67,7 @@ export default function App() {
   const [user, setUser] = useState<{ email: string; displayName: string } | null>({ email: 'admin@admin.com', displayName: 'Administrador' });
 
   const [activeTab, setActiveTab] = useState('dashboard');
+  const [helpModuleId, setHelpModuleId] = useState<GuideModuleId>('finance');
   const [vehicles, setVehicles] = useState<ParkedVehicle[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
@@ -1531,6 +1535,73 @@ export default function App() {
     setUser(null);
   };
 
+  const openHelpForTab = useCallback((tabId?: string) => {
+    const candidate = tabId || activeTab;
+    const mapped = candidate === 'checkout' ? 'active' : candidate;
+    const matched = GUIDE_MODULES.find(m => m.id === mapped);
+    setHelpModuleId(matched ? matched.id : 'finance');
+    setActiveTab('help');
+  }, [activeTab]);
+
+  const guideLiveContext: GuideLiveContext = useMemo(() => {
+    const todayStr = getLocalDateString();
+    const effectiveCats = resolveEffectiveCategories(financialCategories);
+    const customCatNames = effectiveCats.filter(c => !c.id.startsWith('def_')).map(c => c.name);
+    const pendingPayables = financialPayables.filter(p => p.status !== 'paid');
+    const overduePayables = pendingPayables.filter(p => String(p.dueDate || '') < todayStr);
+    const activeRentals = spotRentals.filter(r => r.status === 'active');
+    const lowStockProducts = products.filter(p => (p.stock ?? 0) <= 5);
+
+    return {
+      deviceConfig: deviceModules,
+      pricing,
+      activeVehiclesCount: vehicles.filter(v => v.status === 'active').length,
+      storedVehiclesCount: vehicles.filter(v => v.status === 'stored').length,
+      completedVehiclesCount: vehicles.filter(v => v.status === 'completed').length,
+      customerCardsCount: customerCards.length,
+      activeRentalsCount: activeRentals.length,
+      productsCount: products.length,
+      lowStockProductsCount: lowStockProducts.length,
+      openShiftOperator: activeShift?.operatorName,
+      shiftsCount: shifts.length,
+      transactionsCount: transactions.length,
+      operatorsCount: operators.length,
+      financialAccounts: financialAccounts.map(a => ({
+        id: a.id,
+        name: a.name,
+        scope: a.scope,
+        type: a.type
+      })),
+      financialOwners: financialOwners.map(o => ({
+        id: o.id,
+        name: o.name,
+        relation: o.relation
+      })),
+      financialEntriesCount: financialEntries.length,
+      financialPayablesCount: financialPayables.length,
+      pendingPayablesCount: pendingPayables.length,
+      overduePayablesCount: overduePayables.length,
+      effectiveCategoriesCount: effectiveCats.length,
+      customCategoriesNames: customCatNames
+    };
+  }, [
+    deviceModules,
+    pricing,
+    vehicles,
+    customerCards,
+    spotRentals,
+    products,
+    activeShift,
+    shifts,
+    transactions,
+    operators,
+    financialAccounts,
+    financialOwners,
+    financialEntries,
+    financialPayables,
+    financialCategories
+  ]);
+
   if (!user) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-900">
@@ -1558,7 +1629,7 @@ export default function App() {
 
       <main className="flex-1 flex flex-col relative overflow-hidden w-full">
         {/* Top Header */}
-        <header className="h-20 bg-white dark:bg-slate-950 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between px-4 lg:px-8 shrink-0">
+        <header className="h-20 bg-white dark:bg-slate-950 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between px-4 lg:px-8 shrink-0 print:hidden">
           <div className="flex items-center">
             <button
               onClick={() => setIsMobileMenuOpen(true)}
@@ -1634,6 +1705,20 @@ export default function App() {
                 {isDarkTheme ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => openHelpForTab(activeTab === 'help' ? helpModuleId : activeTab)}
+              className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-colors whitespace-nowrap ${
+                activeTab === 'help'
+                  ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
+                  : 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200'
+              }`}
+              title="Abrir guia ilustrado deste módulo"
+            >
+              <BookOpen className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+              <span className="hidden md:inline">Guia</span>
+            </button>
 
             {deviceModules.canCheckIn !== false && (
               <button
@@ -1878,6 +1963,7 @@ export default function App() {
                     onUpdateCategory={handleUpdateFinancialCategory}
                     onDeleteCategory={handleDeleteFinancialCategory}
                     onRestoreDefaultCategories={handleRestoreDefaultFinancialCategories}
+                    onOpenGuide={() => openHelpForTab('finance')}
                   />
                 )}
                 {activeTab === 'shifts' && (
@@ -1941,6 +2027,13 @@ export default function App() {
                     sales={sales}
                     transactions={transactions}
                     deviceConfig={deviceModules}
+                  />
+                )}
+                {activeTab === 'help' && (
+                  <HelpGuide
+                    initialModuleId={helpModuleId}
+                    liveContext={guideLiveContext}
+                    onNavigateToModule={(tabId) => setActiveTab(tabId)}
                   />
                 )}
                 {activeTab === 'settings' && (

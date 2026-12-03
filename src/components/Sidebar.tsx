@@ -1,5 +1,5 @@
 import React from 'react';
-import { LayoutDashboard, Bike, History, Settings, BarChart3, LogOut, LogOutIcon, Grid, PackageOpen, Wallet, StoreIcon, CreditCard, LockIcon, ShieldCheck, ClipboardCheck, CalendarRange, Landmark } from 'lucide-react';
+import { LayoutDashboard, Bike, History, Settings, BarChart3, LogOut, LogOutIcon, Grid, PackageOpen, Wallet, StoreIcon, CreditCard, LockIcon, ShieldCheck, ClipboardCheck, CalendarRange, Landmark, BookOpen } from 'lucide-react';
 
 import { DeviceModulesConfig } from '../lib/deviceModules';
 
@@ -29,6 +29,7 @@ export function Sidebar({ activeTab, setActiveTab, onLogout, user, isOpen, setIs
     { id: 'history', label: 'Histórico', icon: History },
     { id: 'reports', label: 'Relatórios', icon: BarChart3 },
     { id: 'audit', label: 'Auditoria', icon: ShieldCheck },
+    { id: 'help', label: 'Guia e Ajuda', icon: BookOpen },
     { id: 'settings', label: 'Configurações', icon: Settings },
   ];
 
@@ -40,7 +41,7 @@ export function Sidebar({ activeTab, setActiveTab, onLogout, user, isOpen, setIs
       return modules?.enableFinanceModule === true;
     }
     if (!modules) return true;
-    if (item.id === 'settings') return true; // Configurações sempre visível para administração
+    if (item.id === 'settings' || item.id === 'help') return true; // Configurações e Guia sempre visíveis
     return (modules as any)[item.id] !== false;
   });
 
@@ -55,7 +56,7 @@ export function Sidebar({ activeTab, setActiveTab, onLogout, user, isOpen, setIs
       />
       
       {/* Sidebar */}
-      <div className={`fixed lg:static inset-y-0 left-0 z-50 w-64 bg-slate-900 dark:bg-slate-950 dark:border-r dark:border-slate-800 text-white flex flex-col h-full transform transition-transform duration-300 ease-in-out ${
+      <div className={`fixed lg:static inset-y-0 left-0 z-50 w-64 bg-slate-900 dark:bg-slate-950 dark:border-r dark:border-slate-800 text-white flex flex-col h-full transform transition-transform duration-300 ease-in-out print:hidden ${
         isOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
       }`}>
         <div className="p-6 flex items-center space-x-3">

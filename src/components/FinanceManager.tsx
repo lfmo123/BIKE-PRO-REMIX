@@ -18,7 +18,8 @@ import {
   Download,
   Printer,
   Calendar,
-  AlertTriangle
+  AlertTriangle,
+  BookOpen
 } from 'lucide-react';
 import {
   FinancialAccount,
@@ -90,6 +91,7 @@ interface FinanceManagerProps {
   onUpdateCategory: (id: string, payload: UpdateCategoryPayload) => Promise<{ ok: boolean; error?: string }>;
   onDeleteCategory: (id: string) => Promise<{ ok: boolean; error?: string }>;
   onRestoreDefaultCategories: () => Promise<{ ok: boolean; error?: string }>;
+  onOpenGuide?: () => void;
 }
 
 type FinanceTab = 'entries' | 'payables' | 'accounts' | 'owners' | 'categories';
@@ -120,7 +122,8 @@ export function FinanceManager({
   onAddCategory,
   onUpdateCategory,
   onDeleteCategory,
-  onRestoreDefaultCategories
+  onRestoreDefaultCategories,
+  onOpenGuide
 }: FinanceManagerProps) {
   const todayStr = getLocalDateString();
   const firstOfMonthStr = useMemo(() => {
@@ -523,6 +526,16 @@ export function FinanceManager({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 print:hidden">
+          {onOpenGuide && (
+            <button
+              type="button"
+              onClick={onOpenGuide}
+              className="flex items-center gap-1.5 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 px-3.5 py-2 border border-emerald-200 dark:border-emerald-800 rounded-xl text-sm font-semibold transition-colors whitespace-nowrap"
+            >
+              <BookOpen className="w-4 h-4" />
+              <span>Como usar</span>
+            </button>
+          )}
           {deviceConfig?.enableCsvExport && (
             <button
               type="button"
