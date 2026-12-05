@@ -25,8 +25,8 @@ export function DailyReportModal({ date, vehicles, transactions, shifts, deviceC
 
   // Daily Shifts
   const dailyShifts = shifts.filter(s => {
-    return s.openedAt >= startOfDay && s.openedAt <= endOfDay;
-  }).sort((a, b) => a.openedAt - b.openedAt);
+    return s.startTime >= startOfDay && s.startTime <= endOfDay;
+  }).sort((a, b) => a.startTime - b.startTime);
 
   // Operational Data (Today)
   const entriesToday = vehicles.filter(v => v.checkInTime >= startOfDay && v.checkInTime <= endOfDay);
@@ -102,10 +102,10 @@ export function DailyReportModal({ date, vehicles, transactions, shifts, deviceC
         <div style="margin-bottom: 10px; border-bottom: 1px dashed #000; padding-bottom: 5px;">
           <div style="font-weight: bold;">Turno ${idx + 1} - ${s.operatorName}</div>
           <div style="font-size: 10pt;">
-            Abertura: ${new Date(s.openedAt).toLocaleTimeString('pt-BR')}<br>
-            Fechamento: ${s.closedAt ? new Date(s.closedAt).toLocaleTimeString('pt-BR') : 'Em andamento'}<br>
+            Abertura: ${new Date(s.startTime).toLocaleTimeString('pt-BR')}<br>
+            Fechamento: ${s.endTime ? new Date(s.endTime).toLocaleTimeString('pt-BR') : 'Em andamento'}<br>
             Troco Inicial: R$ ${s.initialChange.toFixed(2)}<br>
-            ${s.closedAt ? `Troco Final Informado: R$ ${(s.finalChange || 0).toFixed(2)}` : ''}
+            ${s.endTime ? `Troco Final Informado: R$ ${(s.finalChange || 0).toFixed(2)}` : ''}
           </div>
         </div>
       `;
@@ -266,14 +266,14 @@ export function DailyReportModal({ date, vehicles, transactions, shifts, deviceC
                     <div>
                       <h4 className="font-bold text-slate-900">Turno {idx + 1} - {shift.operatorName}</h4>
                       <p className="text-sm text-slate-500">
-                        {new Date(shift.openedAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} 
+                        {new Date(shift.startTime).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} 
                         {' - '}
-                        {shift.closedAt ? new Date(shift.closedAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : 'Em andamento'}
+                        {shift.endTime ? new Date(shift.endTime).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : 'Em andamento'}
                       </p>
                     </div>
                     <div className="text-right">
                       <p className="text-sm text-slate-600">Troco Inicial: <strong className="text-slate-900">R$ {shift.initialChange.toFixed(2)}</strong></p>
-                      {shift.closedAt && (
+                      {shift.endTime && (
                         <p className="text-sm text-slate-600">Troco Final (Informado): <strong className="text-slate-900">R$ {(shift.finalChange || 0).toFixed(2)}</strong></p>
                       )}
                     </div>

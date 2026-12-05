@@ -331,11 +331,20 @@ export default function App() {
     return res;
   };
 
+  const deviceModulesRef = useRef(deviceModules);
+  useEffect(() => {
+    deviceModulesRef.current = deviceModules;
+  }, [deviceModules]);
+
+  const lastSyncVersionsRef = useRef<Record<string, number> | null>(null);
+  const lastVersionCheckAtRef = useRef<number>(0);
+
   const handleRefreshAll = useCallback(async () => {
     if (isSyncingRef.current) return;
     isSyncingRef.current = true;
     try {
-      const results = await Promise.allSettled([
+      const mods = deviceModulesRef.current;
+      const tasks: Promise<any>[] = [
         fetchVehicles(),
         fetchPricing(),
         fetchLostCards(),
@@ -343,11 +352,25 @@ export default function App() {
         fetchCustomerCards(),
         fetchShifts(),
         fetchOperators(),
-        fetchProducts(),
-        fetchSales(),
-        fetchSpotRentals(),
-        fetchFinanceBootstrap()
-      ]);
+        safeFetchJson<{ versions?: Record<string, number> }>('/api/sync/versions').then(r => {
+          if (r.ok && r.data?.versions) {
+            lastSyncVersionsRef.current = r.data.versions;
+          }
+          return r;
+        })
+      ];
+
+      if (mods.store !== false) {
+        tasks.push(fetchProducts(), fetchSales());
+      }
+      if (mods.enableSpotRentals) {
+        tasks.push(fetchSpotRentals());
+      }
+      if (mods.enableFinanceModule) {
+        tasks.push(fetchFinanceBootstrap());
+      }
+
+      const results = await Promise.allSettled(tasks);
 
       const anyHtml = results.some(
         (r) => r.status === 'fulfilled' && (r.value as any)?.isHtml === true
@@ -372,25 +395,75 @@ export default function App() {
     }
   }, []);
 
-  // Lightweight background multi-device sync (fetches only active/stored + last 48h vehicles)
-  const silentSync = useCallback(async () => {
+  // Auto-load optional module data on demand ONLY when toggled on after initial mount
+  const prevModuleFlagsRef = useRef({
+    finance: deviceModules.enableFinanceModule,
+    rentals: deviceModules.enableSpotRentals,
+    store: deviceModules.store
+  });
+
+  useEffect(() => {
+    const prev = prevModuleFlagsRef.current;
+    if (!prev.finance && deviceModules.enableFinanceModule) {
+      fetchFinanceBootstrap();
+    }
+    if (!prev.rentals && deviceModules.enableSpotRentals) {
+      fetchSpotRentals();
+    }
+    if (prev.store === false && deviceModules.store !== false) {
+      fetchProducts();
+      fetchSales();
+    }
+    prevModuleFlagsRef.current = {
+      finance: deviceModules.enableFinanceModule,
+      rentals: deviceModules.enableSpotRentals,
+      store: deviceModules.store
+    };
+  }, [deviceModules.enableFinanceModule, deviceModules.enableSpotRentals, deviceModules.store]);
+
+  // Zero-read version-gated background sync:
+  // Checks /api/sync/versions (0 Firestore reads) and ONLY fetches collections whose version changed!
+  const silentSync = useCallback(async (forceCheck = false) => {
     if (typeof navigator !== 'undefined' && !navigator.onLine) return;
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     if (isSyncingRef.current) return;
+
+    const now = Date.now();
+    if (!forceCheck && now - lastVersionCheckAtRef.current < 10000) return;
+    lastVersionCheckAtRef.current = now;
+
     isSyncingRef.current = true;
     try {
-      await Promise.allSettled([
-        fetchVehiclesSync(),
-        fetchPricing(),
-        fetchLostCards(),
-        fetchCustomerCards(),
-        fetchShifts(),
-        fetchProducts(),
-        fetchSales(),
-        fetchTransactions(),
-        fetchSpotRentals(),
-        fetchFinanceBootstrap()
-      ]);
+      const verRes = await safeFetchJson<{ versions?: Record<string, number> }>('/api/sync/versions');
+      if (!verRes.ok || !verRes.data?.versions) return;
+
+      const remote = verRes.data.versions;
+      const prev = lastSyncVersionsRef.current;
+      if (!prev) {
+        lastSyncVersionsRef.current = remote;
+        return;
+      }
+
+      const mods = deviceModulesRef.current;
+      const tasks: Promise<any>[] = [];
+
+      if (remote.vehicles !== prev.vehicles) tasks.push(fetchVehiclesSync());
+      if (remote.pricing !== prev.pricing) tasks.push(fetchPricing());
+      if (remote.lostCards !== prev.lostCards) tasks.push(fetchLostCards());
+      if (remote.customerCards !== prev.customerCards) tasks.push(fetchCustomerCards());
+      if (remote.shifts !== prev.shifts) tasks.push(fetchShifts());
+      if (remote.operators !== prev.operators) tasks.push(fetchOperators());
+      if (remote.transactions !== prev.transactions) tasks.push(fetchTransactions());
+      if (mods.store !== false && remote.products !== prev.products) tasks.push(fetchProducts());
+      if (mods.store !== false && remote.sales !== prev.sales) tasks.push(fetchSales());
+      if (mods.enableSpotRentals && remote.spotRentals !== prev.spotRentals) tasks.push(fetchSpotRentals());
+      if (mods.enableFinanceModule && remote.finance !== prev.finance) tasks.push(fetchFinanceBootstrap());
+
+      lastSyncVersionsRef.current = remote;
+
+      if (tasks.length > 0) {
+        await Promise.allSettled(tasks);
+      }
     } catch (e) {
       console.warn('Background sync error:', e);
     } finally {
@@ -415,17 +488,17 @@ export default function App() {
     }
   }, [deviceModules.enableOfflineQueue, handleRefreshAll, showToast]);
 
-  // Initial load + Auto Backup + Multi-Device Sync Polling
+  // Initial load + Auto Backup + Version-Gated Multi-Device Sync (0 Firestore reads when idle)
   useEffect(() => {
     handleRefreshAll();
 
     const syncInterval = setInterval(() => {
-      silentSync();
-    }, 15000);
+      silentSync(true);
+    }, 30000);
 
     const handleVisibilityOrFocus = () => {
       if (document.visibilityState === 'visible') {
-        silentSync();
+        silentSync(false);
       }
     };
 

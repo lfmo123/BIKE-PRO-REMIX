@@ -154,7 +154,7 @@ export function Reports({ vehicles, sales = [], transactions = [], deviceConfig 
     // 1. Saídas (Completed vehicles)
     const vehiclesRows = completedVehiclesDaily.map(v => `
       <div class="print-item">
-        <div class="print-item-header"><strong>Cartão #${v.cardNumber}</strong> - ${v.plate || v.ownerName || 'S/ Placa'}</div>
+        <div class="print-item-header"><strong>Cartão #${v.cardNumber}</strong> - ${v.identifier || v.ownerName || 'S/ Identificação'}</div>
         <div class="print-item-row">
           <span>${new Date(v.checkInTime).toLocaleTimeString('pt-BR', {hour: '2-digit', minute: '2-digit'})} às ${v.checkOutTime ? new Date(v.checkOutTime).toLocaleTimeString('pt-BR', {hour: '2-digit', minute: '2-digit'}) : '-'}</span>
           <span>${v.paymentMethod === 'card' ? 'Pré Pago' : v.paymentMethod === 'machine' ? 'Máquina' : v.paymentMethod === 'cash' ? 'Dinheiro' : v.paymentMethod === 'postpaid_card' ? 'Pós-Pago' : v.paymentMethod === 'rental' ? 'Vaga Alugada' : v.paymentMethod === 'fiado' ? 'Fiado' : v.paymentMethod === 'pix' ? 'Pix' : v.paymentMethod || '-'}</span>
@@ -1104,7 +1104,7 @@ export function Reports({ vehicles, sales = [], transactions = [], deviceConfig 
                         <td className="p-4 font-bold text-emerald-600">#{vehicle.cardNumber}</td>
                         <td className="p-4">
                           <div className="font-semibold text-slate-900">{vehicle.ownerName || 'Sem nome'}</div>
-                          <div className="text-xs text-slate-500 font-mono">{vehicle.plate || 'SEM PLACA'}</div>
+                          <div className="text-xs text-slate-500 font-mono">{vehicle.identifier || 'SEM IDENTIFICAÇÃO'}</div>
                         </td>
                         <td className="p-4 text-slate-600 capitalize">
                           {vehicle.type === 'bicycle' ? 'Bike' : vehicle.type === 'ebike' ? 'E-Bike' : 'Moto'}

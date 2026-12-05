@@ -35,10 +35,12 @@
   },
   "devDependencies": {
     "@capacitor/cli": "^8.3.1",
+    "@firebase/eslint-plugin-security-rules": "^0.0.2",
     "@types/express": "^4.17.21",
     "@types/node": "^22.14.0",
     "autoprefixer": "^10.4.21",
     "esbuild": "^0.28.1",
+    "eslint": "^10.16.0",
     "tailwindcss": "^4.1.16",
     "tsx": "^4.21.0",
     "typescript": "~5.8.2",

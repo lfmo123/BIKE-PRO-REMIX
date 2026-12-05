@@ -51,6 +51,7 @@ export interface ParkedVehicle {
   // Optional modern fields (used when respective device features are enabled)
   damageNotes?: string;
   photoData?: string;
+  hasPhoto?: boolean;
   operatorName?: string;
   checkOutOperatorName?: string;
   qrCode?: string;
@@ -123,6 +124,7 @@ export interface Sale {
   date: number;
   paymentMethod?: 'card' | 'cash' | 'postpaid_card' | 'fiado' | 'machine' | 'pix';
   operatorName?: string;
+  transactionId?: string;
 }
 
 export interface Shift {

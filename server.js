@@ -46,12 +46,14 @@ async function startServer() {
     setTimeout(async () => {
       try {
         console.log('Running cleanup for stuck cardLost vehicles...');
-        const lostCards = await firebaseDb.getLostCards();
+        const [lostCards, cardLostVehicles] = await Promise.all([
+          firebaseDb.getLostCards(),
+          firebaseDb.getStuckCardLostVehicles()
+        ]);
         const lostCardNumbers = new Set(lostCards.map(c => c.cardNumber));
-        const vehicles = await firebaseDb.getSyncVehicles(48);
         
         const stuckCards = new Set();
-        vehicles.forEach(v => {
+        cardLostVehicles.forEach(v => {
           if (v.cardLost && !lostCardNumbers.has(v.cardNumber) && v.status !== 'completed') {
             stuckCards.add(v.cardNumber);
           }
@@ -78,26 +80,133 @@ async function startServer() {
   // Start backup service for whatever database we are using 
   initBackupService(dbType);
 
+  // ------------------------------------
+  // Zero-Read Sync Version Registry
+  // Tracks domain mutations in memory so clients never poll unchanged collections
+  // ------------------------------------
+  const syncVersions = {
+    vehicles: 1,
+    transactions: 1,
+    customerCards: 1,
+    spotRentals: 1,
+    shifts: 1,
+    operators: 1,
+    lostCards: 1,
+    pricing: 1,
+    products: 1,
+    sales: 1,
+    finance: 1
+  };
+
+  const bumpVersions = (...domains) => {
+    for (const domain of domains) {
+      if (domain === 'all') {
+        Object.keys(syncVersions).forEach(k => { syncVersions[k] += 1; });
+      } else if (Object.prototype.hasOwnProperty.call(syncVersions, domain)) {
+        syncVersions[domain] += 1;
+      }
+    }
+  };
+
+  app.use('/api', (req, res, next) => {
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+      res.on('finish', () => {
+        if (res.statusCode >= 400) return;
+        const p = req.path || '';
+        if (p.startsWith('/vehicles')) {
+          bumpVersions('vehicles');
+          if (p.includes('checkout') || p.includes('revert')) bumpVersions('customerCards', 'transactions');
+          if (p.includes('pay-fiado')) bumpVersions('transactions');
+          if (p.includes('lost-card')) bumpVersions('lostCards');
+        } else if (p.startsWith('/transactions')) {
+          bumpVersions('transactions', 'customerCards');
+        } else if (p.startsWith('/customer-cards')) {
+          bumpVersions('customerCards', 'transactions');
+        } else if (p.startsWith('/spot-rentals')) {
+          bumpVersions('spotRentals', 'transactions');
+        } else if (p.startsWith('/shifts')) {
+          bumpVersions('shifts');
+        } else if (p.startsWith('/operators')) {
+          bumpVersions('operators');
+        } else if (p.startsWith('/lost-cards')) {
+          bumpVersions('lostCards', 'vehicles');
+        } else if (p.startsWith('/pricing')) {
+          bumpVersions('pricing');
+        } else if (p.startsWith('/products')) {
+          bumpVersions('products');
+        } else if (p.startsWith('/sales')) {
+          bumpVersions('sales', 'products', 'transactions');
+        } else if (p.startsWith('/finance')) {
+          bumpVersions('finance');
+        } else if (p.startsWith('/backup/restore') || p.startsWith('/system/reset') || p.startsWith('/migrate')) {
+          bumpVersions('all');
+        }
+      });
+    }
+    next();
+  });
+
   // --- API Routes ---
 
-  // Get vehicles (supports ?scope=sync for lightweight polling)
+  // Zero-read lightweight sync version endpoint (replaces blind 15s full-collection polling)
+  app.get('/api/sync/versions', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      versions: syncVersions,
+      dbType,
+      serverTime: Date.now()
+    });
+  });
+
+  // On-demand vehicle inspection photo (prevents base64 egress on list queries)
+  app.get('/api/vehicles/:id/photo', async (req, res) => {
+    try {
+      const { id } = req.params;
+      if (dbType === 'firebase') {
+        const photoData = await firebaseDb.getVehiclePhoto(id);
+        return res.json({ photoData: photoData || null });
+      }
+      if (dbType === 'mysql') {
+        const vehicles = await mySqlGetVehicles();
+        const found = vehicles.find(v => v.id === id);
+        return res.json({ photoData: found?.photoData || null });
+      }
+      const db = readDb();
+      const found = (db.vehicles || []).find(v => v.id === id);
+      return res.json({ photoData: found?.photoData || null });
+    } catch (error) {
+      console.error('Vehicle photo fetch error:', error);
+      res.status(500).json({ error: error.message || 'Falha ao carregar foto do veículo.' });
+    }
+  });
+
+  // Get vehicles (supports ?scope=sync and optional cursor pagination ?pageSize=50&cursorCheckInTime=...&cursorId=...)
   app.get('/api/vehicles', async (req, res) => {
     try {
       const isSyncScope = req.query.scope === 'sync';
+      const pageSize = req.query.pageSize ? Number(req.query.pageSize) : 0;
       const recentCutoff = Date.now() - 48 * 60 * 60 * 1000;
 
       if (dbType === 'firebase') {
+        if (pageSize > 0) {
+          const page = await firebaseDb.getVehiclesPage({
+            pageSize,
+            cursorCheckInTime: req.query.cursorCheckInTime ?? null,
+            cursorId: req.query.cursorId ?? null,
+            status: req.query.status ? String(req.query.status) : null
+          });
+          return res.json(page);
+        }
         const vehicles = isSyncScope
           ? await firebaseDb.getSyncVehicles(48)
           : await firebaseDb.getVehicles();
         res.json(vehicles);
       } else if (dbType === 'mysql') {
         const vehicles = await mySqlGetVehicles();
-        res.json(
-          isSyncScope
-            ? vehicles.filter(v => v.status === 'active' || v.status === 'stored' || (v.checkOutTime && v.checkOutTime >= recentCutoff))
-            : vehicles
-        );
+        const list = isSyncScope
+          ? vehicles.filter(v => v.status === 'active' || v.status === 'stored' || (v.checkOutTime && v.checkOutTime >= recentCutoff))
+          : vehicles;
+        res.json(list);
       } else {
         const db = readDb();
         let changed = false;
@@ -176,10 +285,19 @@ async function startServer() {
     }
   });
 
-  // Get transactions
+  // Get transactions (supports optional cursor pagination ?pageSize=50&cursorDate=...&cursorId=...)
   app.get('/api/transactions', async (req, res) => {
     try {
+      const pageSize = req.query.pageSize ? Number(req.query.pageSize) : 0;
       if (dbType === 'firebase') {
+        if (pageSize > 0) {
+          const page = await firebaseDb.getTransactionsPage({
+            pageSize,
+            cursorDate: req.query.cursorDate ?? null,
+            cursorId: req.query.cursorId ?? null
+          });
+          return res.json(page);
+        }
         const transactions = await firebaseDb.getTransactions();
         res.json(transactions);
       } else if (dbType === 'mysql') {
@@ -1340,7 +1458,16 @@ async function startServer() {
 
   app.get('/api/sales', async (req, res) => {
     try {
+      const pageSize = req.query.pageSize ? Number(req.query.pageSize) : 0;
       if (dbType === 'firebase') {
+        if (pageSize > 0) {
+          const page = await firebaseDb.getSalesPage({
+            pageSize,
+            cursorDate: req.query.cursorDate ?? null,
+            cursorId: req.query.cursorId ?? null
+          });
+          return res.json(page);
+        }
         const sales = await firebaseDb.getSales();
         res.json(sales);
       } else {
@@ -1617,7 +1744,12 @@ async function startServer() {
   app.get('/api/system/db-status', async (req, res) => {
     try {
       if (dbType === 'firebase') {
-        res.json({ status: 'ok', message: 'Usando banco de dados Firebase', dbType: 'firebase' });
+        res.json({
+          status: 'ok',
+          message: 'Usando banco de dados Firebase (cache otimizado ativo)',
+          dbType: 'firebase',
+          cache: firebaseDb.getCacheStats()
+        });
       } else if (dbType === 'mysql') {
         const mysqlDb = await import('./src/db/mysqlDb.js');
         const pool = mysqlDb.getPool();
@@ -1869,6 +2001,25 @@ async function startServer() {
     }
     return null;
   };
+
+  app.get('/api/finance/entries', async (req, res) => {
+    try {
+      const pageSize = req.query.pageSize ? Number(req.query.pageSize) : 0;
+      if (dbType === 'firebase' && pageSize > 0) {
+        const page = await firebaseDb.getFinancialEntriesPage({
+          pageSize,
+          cursorDate: req.query.cursorDate ?? null,
+          cursorId: req.query.cursorId ?? null
+        });
+        return res.json(page);
+      }
+      const entries = await financeStore('get', 'entries');
+      res.json((entries || []).sort((a, b) => (b.date || 0) - (a.date || 0)));
+    } catch (error) {
+      console.error('Finance entries fetch error:', error);
+      res.status(500).json({ error: error.message || 'Falha ao carregar lançamentos.' });
+    }
+  });
 
   app.get('/api/finance/bootstrap', async (req, res) => {
     try {

@@ -2,44 +2,378 @@
   "entities": {
     "Vehicle": {
       "title": "Vehicle",
-      "description": "A parked vehicle record",
+      "description": "A parked or completed vehicle record in the parking lot",
       "type": "object",
       "properties": {
-        "type": { "type": "string", "enum": ["bicycle", "ebike", "motorcycle"] },
-        "identifier": { "type": "string", "description": "License plate or bike description" },
-        "ownerName": { "type": "string" },
-        "cardNumber": { "type": "string", "description": "Card number corresponding to the parking bay" },
-        "checkInTime": { "type": "number", "description": "Timestamp in ms" },
-        "checkOutTime": { "type": "number", "description": "Timestamp in ms" },
-        "status": { "type": "string", "enum": ["active", "completed"] },
+        "id": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["bicycle", "ebike", "motorcycle", "car"] },
+        "identifier": { "type": "string", "description": "License plate or bike description", "maxLength": 200 },
+        "ownerName": { "type": "string", "maxLength": 200 },
+        "cardNumber": { "type": "string", "description": "Card number corresponding to the parking bay", "maxLength": 64 },
+        "checkInTime": { "type": "number", "description": "Check-in timestamp in ms" },
+        "checkOutTime": { "type": "number", "description": "Check-out timestamp in ms" },
+        "status": { "type": "string", "enum": ["active", "completed", "stored"] },
         "price": { "type": "number" },
-        "paymentMethod": { "type": "string", "enum": ["pix", "card", "cash"] },
-        "userId": { "type": "string", "description": "The ID of the user who owns this record" }
+        "paymentMethod": { "type": "string", "enum": ["card", "cash", "postpaid_card", "fiado", "machine", "pix", "rental"] },
+        "customerCardId": { "type": "string", "maxLength": 128 },
+        "rentalId": { "type": "string", "maxLength": 128 },
+        "cardLost": { "type": "boolean" },
+        "lostCardName": { "type": "string", "maxLength": 200 },
+        "lostCardPhone": { "type": "string", "maxLength": 64 },
+        "isFiadoPaid": { "type": "boolean" },
+        "fiadoPaymentDate": { "type": "number" },
+        "fiadoPaidAmount": { "type": "number" },
+        "fiadoPaymentMethod": { "type": "string", "maxLength": 64 },
+        "damageNotes": { "type": "string", "maxLength": 2000 },
+        "hasPhoto": { "type": "boolean" },
+        "operatorName": { "type": "string", "maxLength": 120 },
+        "checkOutOperatorName": { "type": "string", "maxLength": 120 },
+        "qrCode": { "type": "string", "maxLength": 512 }
       },
-      "required": ["type", "identifier", "ownerName", "cardNumber", "checkInTime", "status", "userId"]
+      "required": ["id", "type", "identifier", "ownerName", "cardNumber", "checkInTime", "status"]
+    },
+    "VehicleMedia": {
+      "title": "VehicleMedia",
+      "description": "On-demand vehicle inspection photo stored in subcollection to reduce list payload size",
+      "type": "object",
+      "properties": {
+        "photoData": { "type": "string", "maxLength": 900000 },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["photoData", "updatedAt"]
+    },
+    "SpotLock": {
+      "title": "SpotLock",
+      "description": "Atomic lock document preventing concurrent double check-in on the same parking bay card",
+      "type": "object",
+      "properties": {
+        "cardNumber": { "type": "string", "maxLength": 64 },
+        "vehicleId": { "type": "string", "maxLength": 128 },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["active", "updatedAt"]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Cashbook income or expense transaction",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "description": { "type": "string", "maxLength": 500 },
+        "amount": { "type": "number" },
+        "date": { "type": "number" },
+        "type": { "type": "string", "enum": ["expense", "income"] },
+        "operator": { "type": "string", "maxLength": 120 },
+        "category": { "type": "string", "maxLength": 120 },
+        "paymentMethod": { "type": "string", "maxLength": 64 },
+        "cardId": { "type": "string", "maxLength": 128 },
+        "cardNumber": { "type": "string", "maxLength": 64 },
+        "ownerName": { "type": "string", "maxLength": 200 },
+        "rentalId": { "type": "string", "maxLength": 128 },
+        "isFiadoPaid": { "type": "boolean" },
+        "fiadoPaidAmount": { "type": "number" },
+        "fiadoPaymentDate": { "type": "number" },
+        "fiadoPaymentMethod": { "type": "string", "maxLength": 64 },
+        "editedAt": { "type": "number" },
+        "editedBy": { "type": "string", "maxLength": 120 }
+      },
+      "required": ["id", "description", "amount", "date", "type"]
+    },
+    "CustomerCard": {
+      "title": "CustomerCard",
+      "description": "Prepaid or postpaid customer parking card",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "cardNumber": { "type": "string", "maxLength": 64 },
+        "ownerName": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 64 },
+        "type": { "type": "string", "enum": ["prepaid", "postpaid"] },
+        "balance": { "type": "number" },
+        "lastPaymentMethod": { "type": "string", "maxLength": 64 },
+        "expirationDate": { "type": "string", "maxLength": 32 },
+        "monthlyFee": { "type": "number" }
+      },
+      "required": ["id", "cardNumber", "ownerName", "type", "balance"]
+    },
+    "SpotRental": {
+      "title": "SpotRental",
+      "description": "Fixed or floating periodic parking spot rental contract",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerName": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 64 },
+        "vehicleType": { "type": "string", "enum": ["bicycle", "ebike", "motorcycle", "car"] },
+        "vehicleIdentifier": { "type": "string", "maxLength": 200 },
+        "mode": { "type": "string", "enum": ["fixed", "floating"] },
+        "spotNumber": { "type": "string", "maxLength": 64 },
+        "startDate": { "type": "string", "maxLength": 32 },
+        "endDate": { "type": "string", "maxLength": 32 },
+        "price": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["cash", "machine", "pix", "fiado"] },
+        "status": { "type": "string", "enum": ["active", "cancelled"] },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "number" },
+        "operatorName": { "type": "string", "maxLength": 120 }
+      },
+      "required": ["id", "ownerName", "vehicleType", "mode", "startDate", "endDate", "price", "paymentMethod", "status", "createdAt"]
+    },
+    "Operator": {
+      "title": "Operator",
+      "description": "Parking lot attendant / operator",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "pin": { "type": "string", "maxLength": 32 }
+      },
+      "required": ["id", "name"]
+    },
+    "Shift": {
+      "title": "Shift",
+      "description": "Operator cash register shift record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "operatorName": { "type": "string", "maxLength": 120 },
+        "startTime": { "type": "number" },
+        "endTime": { "type": "number" },
+        "initialChange": { "type": "number" },
+        "finalChange": { "type": "number" },
+        "status": { "type": "string", "enum": ["open", "closed"] },
+        "summary": { "type": "object" }
+      },
+      "required": ["id", "operatorName", "startTime", "initialChange", "status"]
+    },
+    "LostCard": {
+      "title": "LostCard",
+      "description": "Record of a lost parking card",
+      "type": "object",
+      "properties": {
+        "cardNumber": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 64 },
+        "date": { "type": "number" }
+      },
+      "required": ["cardNumber"]
     },
     "Pricing": {
       "title": "Pricing",
-      "description": "Pricing settings for the parking lot",
+      "description": "Pricing and PIX configuration for the parking lot",
       "type": "object",
       "properties": {
         "bicycle": { "type": "number" },
         "ebike": { "type": "number" },
         "motorcycle": { "type": "number" },
+        "car": { "type": "number" },
         "totalSpots": { "type": "number" },
-        "userId": { "type": "string" }
+        "lostCardFee": { "type": "number" },
+        "pixKey": { "type": "string", "maxLength": 200 },
+        "pixMerchantName": { "type": "string", "maxLength": 120 },
+        "pixMerchantCity": { "type": "string", "maxLength": 120 },
+        "graceMinutes": { "type": "number" },
+        "firstHourRate": { "type": "number" },
+        "additionalFractionMinutes": { "type": "number" },
+        "additionalFractionRate": { "type": "number" },
+        "dailyCapHours": { "type": "number" }
       },
-      "required": ["bicycle", "ebike", "motorcycle", "userId"]
+      "required": ["bicycle", "ebike", "motorcycle"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Convenience store product item",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 200 },
+        "price": { "type": "number" },
+        "stock": { "type": "number" }
+      },
+      "required": ["id", "name", "price", "stock"]
+    },
+    "Sale": {
+      "title": "Sale",
+      "description": "Convenience store product sale",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "productName": { "type": "string", "maxLength": 200 },
+        "quantity": { "type": "number" },
+        "totalPrice": { "type": "number" },
+        "date": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["card", "cash", "postpaid_card", "fiado", "machine", "pix"] },
+        "operatorName": { "type": "string", "maxLength": 120 },
+        "transactionId": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "productId", "productName", "quantity", "totalPrice", "date"]
+    },
+    "FinancialAccount": {
+      "title": "FinancialAccount",
+      "description": "Bank account, cash drawer, safe, or wallet tracked in the financial module",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 150 },
+        "type": { "type": "string", "enum": ["cash_drawer", "safe", "bank", "pix", "card_machine", "other"] },
+        "scope": { "type": "string", "enum": ["company", "personal"] },
+        "initialBalance": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["id", "name", "type", "scope", "initialBalance", "createdAt"]
+    },
+    "FinancialOwner": {
+      "title": "FinancialOwner",
+      "description": "Personal expense holder (e.g. parking owner, spouse) for company vs personal separation",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "color": { "type": "string", "enum": ["indigo", "rose", "amber", "teal", "violet", "slate"] },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["id", "name", "createdAt"]
+    },
+    "FinancialEntry": {
+      "title": "FinancialEntry",
+      "description": "Financial income, expense, or account transfer entry",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["income", "expense", "transfer"] },
+        "scope": { "type": "string", "enum": ["company", "personal"] },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "ownerName": { "type": "string", "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 500 },
+        "category": { "type": "string", "maxLength": 120 },
+        "amount": { "type": "number" },
+        "date": { "type": "number" },
+        "accountId": { "type": "string", "maxLength": 128 },
+        "toAccountId": { "type": "string", "maxLength": 128 },
+        "paymentMethod": { "type": "string", "enum": ["cash", "pix", "machine", "bank_transfer", "boleto", "other"] },
+        "counterparty": { "type": "string", "maxLength": 200 },
+        "payableId": { "type": "string", "maxLength": 128 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "operator": { "type": "string", "maxLength": 120 },
+        "editedAt": { "type": "number" },
+        "editedBy": { "type": "string", "maxLength": 120 }
+      },
+      "required": ["id", "type", "scope", "description", "category", "amount", "date"]
+    },
+    "FinancialPayable": {
+      "title": "FinancialPayable",
+      "description": "Scheduled bill or installment account payable",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "scope": { "type": "string", "enum": ["company", "personal"] },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "ownerName": { "type": "string", "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 500 },
+        "category": { "type": "string", "maxLength": 120 },
+        "counterparty": { "type": "string", "maxLength": 200 },
+        "amount": { "type": "number" },
+        "dueDate": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["pending", "paid"] },
+        "paidDate": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "paidAccountId": { "type": "string", "maxLength": 128 },
+        "paidPaymentMethod": { "type": "string", "enum": ["cash", "pix", "machine", "bank_transfer", "boleto", "other"] },
+        "recurrence": { "type": "string", "enum": ["none", "monthly"] },
+        "installmentNumber": { "type": "number" },
+        "installmentTotal": { "type": "number" },
+        "groupId": { "type": "string", "maxLength": 128 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["id", "scope", "description", "category", "amount", "dueDate", "status", "createdAt"]
+    },
+    "FinancialCategory": {
+      "title": "FinancialCategory",
+      "description": "Custom or overridden category for financial expenses and revenues",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "type": { "type": "string", "enum": ["expense", "income"] },
+        "scope": { "type": "string", "enum": ["company", "personal", "both"] },
+        "deleted": { "type": "boolean" },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["id", "name", "type", "scope", "createdAt"]
     }
   },
   "firestore": {
-    "/users/{userId}/vehicles/{vehicleId}": {
+    "/vehicles/{vehicleId}": {
       "schema": { "$ref": "#/entities/Vehicle" },
-      "description": "Vehicles parked in the user's parking lot"
+      "description": "Parked and completed vehicles"
     },
-    "/users/{userId}/settings/pricing": {
+    "/vehicles/{vehicleId}/media/{mediaId}": {
+      "schema": { "$ref": "#/entities/VehicleMedia" },
+      "description": "On-demand vehicle inspection photo subcollection"
+    },
+    "/spotLocks/{lockId}": {
+      "schema": { "$ref": "#/entities/SpotLock" },
+      "description": "Atomic parking spot locks keyed by card number"
+    },
+    "/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/Transaction" },
+      "description": "Cashbook income and expense transactions"
+    },
+    "/customerCards/{cardId}": {
+      "schema": { "$ref": "#/entities/CustomerCard" },
+      "description": "Prepaid and postpaid customer cards"
+    },
+    "/spotRentals/{rentalId}": {
+      "schema": { "$ref": "#/entities/SpotRental" },
+      "description": "Periodic fixed and floating spot rental contracts"
+    },
+    "/operators/{operatorId}": {
+      "schema": { "$ref": "#/entities/Operator" },
+      "description": "Parking lot operators"
+    },
+    "/shifts/{shiftId}": {
+      "schema": { "$ref": "#/entities/Shift" },
+      "description": "Operator cash register shifts"
+    },
+    "/lostCards/{cardId}": {
+      "schema": { "$ref": "#/entities/LostCard" },
+      "description": "Lost parking card registry"
+    },
+    "/config/{configId}": {
       "schema": { "$ref": "#/entities/Pricing" },
-      "description": "Pricing settings for the user's parking lot"
+      "description": "Application pricing and PIX configuration (pricing document only)"
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Convenience store products"
+    },
+    "/sales/{saleId}": {
+      "schema": { "$ref": "#/entities/Sale" },
+      "description": "Convenience store sales"
+    },
+    "/financialAccounts/{accountId}": {
+      "schema": { "$ref": "#/entities/FinancialAccount" },
+      "description": "Financial module accounts and wallets"
+    },
+    "/financialOwners/{ownerId}": {
+      "schema": { "$ref": "#/entities/FinancialOwner" },
+      "description": "Financial module personal expense owners"
+    },
+    "/financialEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/FinancialEntry" },
+      "description": "Financial module income, expense, and transfer entries"
+    },
+    "/financialPayables/{payableId}": {
+      "schema": { "$ref": "#/entities/FinancialPayable" },
+      "description": "Financial module accounts payable"
+    },
+    "/financialCategories/{categoryId}": {
+      "schema": { "$ref": "#/entities/FinancialCategory" },
+      "description": "Financial module expense and revenue categories"
     }
   }
 }

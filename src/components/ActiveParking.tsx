@@ -302,7 +302,7 @@ export function ActiveParking({
                 </div>
               )}
 
-              {(vehicle.photoData || vehicle.damageNotes) && (
+              {(vehicle.hasPhoto || vehicle.photoData || vehicle.damageNotes) && (
                 <div className="mb-3 px-3 py-2 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 flex items-center gap-2 text-xs text-amber-900 dark:text-amber-200">
                   <Camera className="w-3.5 h-3.5 shrink-0" />
                   <span className="truncate">{vehicle.damageNotes || 'Vistoria com foto anexada'}</span>

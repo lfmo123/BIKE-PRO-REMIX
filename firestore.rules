@@ -1,8 +1,512 @@
 rules_version = '2';
+
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    // =========================================================================
+    // 1. GLOBAL DEFAULT-DENY SAFETY NET
+    // =========================================================================
     match /{document=**} {
-      allow read, write: if true;
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // 2. GLOBAL PRIMITIVE HELPERS
+    // =========================================================================
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidLockId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 160 && id.matches('^[a-zA-Z0-9_%\\-]+$');
+    }
+
+    function isBoundedQuery(maxLimit) {
+      return request.query.limit != null && request.query.limit <= maxLimit;
+    }
+
+    function isStr(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isOptStr(data, key, maxLen) {
+      return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptNum(data, key) {
+      return !(key in data) || data[key] == null || data[key] is number;
+    }
+
+    function isOptBool(data, key) {
+      return !(key in data) || data[key] == null || data[key] is bool;
+    }
+
+    function isOptMap(data, key) {
+      return !(key in data) || data[key] == null || data[key] is map;
+    }
+
+    // =========================================================================
+    // 3. ENTITY VALIDATION BLUEPRINTS (SCHEMA + TYPE + BOUNDARY GUARDS)
+    // =========================================================================
+
+    function isValidVehicle(data) {
+      return data.keys().hasAll(['id', 'type', 'identifier', 'ownerName', 'cardNumber', 'checkInTime', 'status'])
+        && data.keys().hasOnly([
+          'id', 'type', 'identifier', 'ownerName', 'cardNumber', 'checkInTime', 'checkOutTime',
+          'status', 'price', 'paymentMethod', 'customerCardId', 'rentalId',
+          'cardLost', 'lostCardName', 'lostCardPhone',
+          'isFiadoPaid', 'fiadoPaymentDate', 'fiadoPaidAmount', 'fiadoPaymentMethod',
+          'damageNotes', 'photoData', 'hasPhoto', 'operatorName', 'checkOutOperatorName', 'qrCode'
+        ])
+        && isValidId(data.id)
+        && data.type in ['bicycle', 'ebike', 'motorcycle', 'car']
+        && isStr(data.identifier, 200)
+        && isStr(data.ownerName, 200)
+        && isStr(data.cardNumber, 64)
+        && data.checkInTime is number
+        && data.status in ['active', 'completed', 'stored']
+        && isOptNum(data, 'checkOutTime')
+        && isOptNum(data, 'price')
+        && (
+          !('paymentMethod' in data) || data.paymentMethod == null
+          || data.paymentMethod in ['card', 'cash', 'postpaid_card', 'fiado', 'machine', 'pix', 'rental']
+        )
+        && isOptStr(data, 'customerCardId', 128)
+        && isOptStr(data, 'rentalId', 128)
+        && isOptBool(data, 'cardLost')
+        && isOptStr(data, 'lostCardName', 200)
+        && isOptStr(data, 'lostCardPhone', 64)
+        && isOptBool(data, 'isFiadoPaid')
+        && isOptNum(data, 'fiadoPaymentDate')
+        && isOptNum(data, 'fiadoPaidAmount')
+        && isOptStr(data, 'fiadoPaymentMethod', 64)
+        && isOptStr(data, 'damageNotes', 2000)
+        && isOptStr(data, 'photoData', 900000)
+        && isOptBool(data, 'hasPhoto')
+        && isOptStr(data, 'operatorName', 120)
+        && isOptStr(data, 'checkOutOperatorName', 120)
+        && isOptStr(data, 'qrCode', 512);
+    }
+
+    function isValidVehicleMedia(data) {
+      return data.keys().hasAll(['photoData', 'updatedAt'])
+        && data.keys().hasOnly(['photoData', 'updatedAt'])
+        && isStr(data.photoData, 900000)
+        && data.updatedAt is number;
+    }
+
+    function isValidSpotLock(data) {
+      return data.keys().hasAll(['active', 'updatedAt'])
+        && data.keys().hasOnly(['cardNumber', 'vehicleId', 'active', 'updatedAt'])
+        && data.active is bool
+        && data.updatedAt is number
+        && isOptStr(data, 'cardNumber', 64)
+        && isOptStr(data, 'vehicleId', 128);
+    }
+
+    function isValidTransaction(data) {
+      return data.keys().hasAll(['id', 'description', 'amount', 'date', 'type'])
+        && data.keys().hasOnly([
+          'id', 'description', 'amount', 'date', 'type', 'operator', 'category',
+          'paymentMethod', 'cardId', 'cardNumber', 'ownerName', 'rentalId',
+          'isFiadoPaid', 'fiadoPaidAmount', 'fiadoPaymentDate', 'fiadoPaymentMethod',
+          'editedAt', 'editedBy'
+        ])
+        && isValidId(data.id)
+        && isStr(data.description, 500)
+        && data.amount is number
+        && data.date is number
+        && data.type in ['expense', 'income']
+        && isOptStr(data, 'operator', 120)
+        && isOptStr(data, 'category', 120)
+        && isOptStr(data, 'paymentMethod', 64)
+        && isOptStr(data, 'cardId', 128)
+        && isOptStr(data, 'cardNumber', 64)
+        && isOptStr(data, 'ownerName', 200)
+        && isOptStr(data, 'rentalId', 128)
+        && isOptBool(data, 'isFiadoPaid')
+        && isOptNum(data, 'fiadoPaidAmount')
+        && isOptNum(data, 'fiadoPaymentDate')
+        && isOptStr(data, 'fiadoPaymentMethod', 64)
+        && isOptNum(data, 'editedAt')
+        && isOptStr(data, 'editedBy', 120);
+    }
+
+    function isValidCustomerCard(data) {
+      return data.keys().hasAll(['id', 'cardNumber', 'ownerName', 'type', 'balance'])
+        && data.keys().hasOnly([
+          'id', 'cardNumber', 'ownerName', 'phone', 'type', 'balance',
+          'lastPaymentMethod', 'expirationDate', 'monthlyFee'
+        ])
+        && isValidId(data.id)
+        && isStr(data.cardNumber, 64)
+        && isStr(data.ownerName, 200)
+        && isOptStr(data, 'phone', 64)
+        && data.type in ['prepaid', 'postpaid']
+        && data.balance is number
+        && isOptStr(data, 'lastPaymentMethod', 64)
+        && isOptStr(data, 'expirationDate', 32)
+        && isOptNum(data, 'monthlyFee');
+    }
+
+    function isValidSpotRental(data) {
+      return data.keys().hasAll([
+          'id', 'ownerName', 'vehicleType', 'mode', 'startDate', 'endDate',
+          'price', 'paymentMethod', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerName', 'phone', 'vehicleType', 'vehicleIdentifier', 'mode',
+          'spotNumber', 'startDate', 'endDate', 'price', 'paymentMethod',
+          'status', 'notes', 'createdAt', 'operatorName'
+        ])
+        && isValidId(data.id)
+        && isStr(data.ownerName, 200)
+        && isOptStr(data, 'phone', 64)
+        && data.vehicleType in ['bicycle', 'ebike', 'motorcycle', 'car']
+        && isOptStr(data, 'vehicleIdentifier', 200)
+        && data.mode in ['fixed', 'floating']
+        && isOptStr(data, 'spotNumber', 64)
+        && isStr(data.startDate, 32)
+        && isStr(data.endDate, 32)
+        && data.price is number
+        && data.paymentMethod in ['cash', 'machine', 'pix', 'fiado']
+        && data.status in ['active', 'cancelled']
+        && isOptStr(data, 'notes', 1000)
+        && data.createdAt is number
+        && isOptStr(data, 'operatorName', 120);
+    }
+
+    function isValidOperator(data) {
+      return data.keys().hasAll(['id', 'name'])
+        && data.keys().hasOnly(['id', 'name', 'pin'])
+        && isValidId(data.id)
+        && isStr(data.name, 120)
+        && isOptStr(data, 'pin', 32);
+    }
+
+    function isValidShift(data) {
+      return data.keys().hasAll(['id', 'operatorName', 'startTime', 'initialChange', 'status'])
+        && data.keys().hasOnly([
+          'id', 'operatorName', 'startTime', 'endTime', 'initialChange',
+          'finalChange', 'status', 'summary'
+        ])
+        && isValidId(data.id)
+        && isStr(data.operatorName, 120)
+        && data.startTime is number
+        && isOptNum(data, 'endTime')
+        && data.initialChange is number
+        && isOptNum(data, 'finalChange')
+        && data.status in ['open', 'closed']
+        && isOptMap(data, 'summary');
+    }
+
+    function isValidLostCard(data) {
+      return data.keys().hasAll(['cardNumber'])
+        && data.keys().hasOnly(['cardNumber', 'name', 'phone', 'date'])
+        && isStr(data.cardNumber, 64)
+        && isOptStr(data, 'name', 200)
+        && isOptStr(data, 'phone', 64)
+        && isOptNum(data, 'date');
+    }
+
+    function isValidPricing(data) {
+      return data.keys().hasOnly([
+          'bicycle', 'ebike', 'motorcycle', 'car', 'totalSpots', 'lostCardFee',
+          'pixKey', 'pixMerchantName', 'pixMerchantCity',
+          'graceMinutes', 'firstHourRate', 'additionalFractionMinutes',
+          'additionalFractionRate', 'dailyCapHours'
+        ])
+        && isOptNum(data, 'bicycle')
+        && isOptNum(data, 'ebike')
+        && isOptNum(data, 'motorcycle')
+        && isOptNum(data, 'car')
+        && isOptNum(data, 'totalSpots')
+        && isOptNum(data, 'lostCardFee')
+        && isOptStr(data, 'pixKey', 200)
+        && isOptStr(data, 'pixMerchantName', 120)
+        && isOptStr(data, 'pixMerchantCity', 120)
+        && isOptNum(data, 'graceMinutes')
+        && isOptNum(data, 'firstHourRate')
+        && isOptNum(data, 'additionalFractionMinutes')
+        && isOptNum(data, 'additionalFractionRate')
+        && isOptNum(data, 'dailyCapHours');
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll(['id', 'name', 'price', 'stock'])
+        && data.keys().hasOnly(['id', 'name', 'price', 'stock'])
+        && isValidId(data.id)
+        && isStr(data.name, 200)
+        && data.price is number
+        && data.stock is number;
+    }
+
+    function isValidSale(data) {
+      return data.keys().hasAll(['id', 'productId', 'productName', 'quantity', 'totalPrice', 'date'])
+        && data.keys().hasOnly([
+          'id', 'productId', 'productName', 'quantity', 'totalPrice', 'date',
+          'paymentMethod', 'operatorName', 'transactionId'
+        ])
+        && isValidId(data.id)
+        && isStr(data.productId, 128)
+        && isStr(data.productName, 200)
+        && data.quantity is number
+        && data.totalPrice is number
+        && data.date is number
+        && (
+          !('paymentMethod' in data) || data.paymentMethod == null
+          || data.paymentMethod in ['card', 'cash', 'postpaid_card', 'fiado', 'machine', 'pix']
+        )
+        && isOptStr(data, 'operatorName', 120)
+        && isOptStr(data, 'transactionId', 128);
+    }
+
+    function isValidFinancialAccount(data) {
+      return data.keys().hasAll(['id', 'name', 'type', 'scope', 'initialBalance', 'createdAt'])
+        && data.keys().hasOnly(['id', 'name', 'type', 'scope', 'initialBalance', 'notes', 'createdAt'])
+        && isValidId(data.id)
+        && isStr(data.name, 150)
+        && data.type in ['cash_drawer', 'safe', 'bank', 'pix', 'card_machine', 'other']
+        && data.scope in ['company', 'personal']
+        && data.initialBalance is number
+        && isOptStr(data, 'notes', 1000)
+        && data.createdAt is number;
+    }
+
+    function isValidFinancialOwner(data) {
+      return data.keys().hasAll(['id', 'name', 'createdAt'])
+        && data.keys().hasOnly(['id', 'name', 'color', 'createdAt'])
+        && isValidId(data.id)
+        && isStr(data.name, 120)
+        && (
+          !('color' in data) || data.color == null
+          || data.color in ['indigo', 'rose', 'amber', 'teal', 'violet', 'slate']
+        )
+        && data.createdAt is number;
+    }
+
+    function isValidFinancialEntry(data) {
+      return data.keys().hasAll(['id', 'type', 'scope', 'description', 'category', 'amount', 'date'])
+        && data.keys().hasOnly([
+          'id', 'type', 'scope', 'ownerId', 'ownerName', 'description', 'category',
+          'amount', 'date', 'accountId', 'toAccountId', 'paymentMethod',
+          'counterparty', 'payableId', 'notes', 'operator', 'editedAt', 'editedBy'
+        ])
+        && isValidId(data.id)
+        && data.type in ['income', 'expense', 'transfer']
+        && data.scope in ['company', 'personal']
+        && isOptStr(data, 'ownerId', 128)
+        && isOptStr(data, 'ownerName', 120)
+        && isStr(data.description, 500)
+        && isStr(data.category, 120)
+        && data.amount is number
+        && data.date is number
+        && isOptStr(data, 'accountId', 128)
+        && isOptStr(data, 'toAccountId', 128)
+        && (
+          !('paymentMethod' in data) || data.paymentMethod == null
+          || data.paymentMethod in ['cash', 'pix', 'machine', 'bank_transfer', 'boleto', 'other']
+        )
+        && isOptStr(data, 'counterparty', 200)
+        && isOptStr(data, 'payableId', 128)
+        && isOptStr(data, 'notes', 1000)
+        && isOptStr(data, 'operator', 120)
+        && isOptNum(data, 'editedAt')
+        && isOptStr(data, 'editedBy', 120);
+    }
+
+    function isValidFinancialPayable(data) {
+      return data.keys().hasAll(['id', 'scope', 'description', 'category', 'amount', 'dueDate', 'status', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'scope', 'ownerId', 'ownerName', 'description', 'category', 'counterparty',
+          'amount', 'dueDate', 'status', 'paidDate', 'paidAmount', 'paidAccountId',
+          'paidPaymentMethod', 'recurrence', 'installmentNumber', 'installmentTotal',
+          'groupId', 'notes', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.scope in ['company', 'personal']
+        && isOptStr(data, 'ownerId', 128)
+        && isOptStr(data, 'ownerName', 120)
+        && isStr(data.description, 500)
+        && isStr(data.category, 120)
+        && isOptStr(data, 'counterparty', 200)
+        && data.amount is number
+        && isStr(data.dueDate, 32)
+        && data.status in ['pending', 'paid']
+        && isOptNum(data, 'paidDate')
+        && isOptNum(data, 'paidAmount')
+        && isOptStr(data, 'paidAccountId', 128)
+        && (
+          !('paidPaymentMethod' in data) || data.paidPaymentMethod == null
+          || data.paidPaymentMethod in ['cash', 'pix', 'machine', 'bank_transfer', 'boleto', 'other']
+        )
+        && (
+          !('recurrence' in data) || data.recurrence == null
+          || data.recurrence in ['none', 'monthly']
+        )
+        && isOptNum(data, 'installmentNumber')
+        && isOptNum(data, 'installmentTotal')
+        && isOptStr(data, 'groupId', 128)
+        && isOptStr(data, 'notes', 1000)
+        && data.createdAt is number;
+    }
+
+    function isValidFinancialCategory(data) {
+      return data.keys().hasAll(['id', 'name', 'type', 'scope', 'createdAt'])
+        && data.keys().hasOnly(['id', 'name', 'type', 'scope', 'deleted', 'createdAt'])
+        && isValidId(data.id)
+        && isStr(data.name, 120)
+        && data.type in ['expense', 'income']
+        && data.scope in ['company', 'personal', 'both']
+        && isOptBool(data, 'deleted')
+        && data.createdAt is number;
+    }
+
+    // =========================================================================
+    // 4. EXPLICIT COLLECTION ALLOWLIST (16 COLLECTIONS + 1 SUBCOLLECTION)
+    // Note: App server connects via Firebase JS SDK without Firebase Auth.
+    // Every collection enforces strict ID validation, bounded list queries,
+    // and full schema/type/size validation on create & update.
+    // =========================================================================
+
+    match /vehicles/{vehicleId} {
+      allow get: if isValidId(vehicleId);
+      allow list: if isBoundedQuery(2000);
+      allow create: if isValidId(vehicleId) && isValidVehicle(incoming()) && incoming().id == vehicleId;
+      allow update: if isValidId(vehicleId) && isValidVehicle(incoming()) && incoming().id == vehicleId;
+      allow delete: if isValidId(vehicleId);
+
+      match /media/{mediaId} {
+        allow get: if isValidId(vehicleId) && mediaId == 'photo';
+        allow list: if false;
+        allow create: if isValidId(vehicleId) && mediaId == 'photo' && isValidVehicleMedia(incoming());
+        allow update: if isValidId(vehicleId) && mediaId == 'photo' && isValidVehicleMedia(incoming());
+        allow delete: if isValidId(vehicleId) && mediaId == 'photo';
+      }
+    }
+
+    match /spotLocks/{lockId} {
+      allow get: if isValidLockId(lockId);
+      allow list: if isBoundedQuery(2000);
+      allow create: if isValidLockId(lockId) && isValidSpotLock(incoming());
+      allow update: if isValidLockId(lockId) && isValidSpotLock(incoming());
+      allow delete: if isValidLockId(lockId);
+    }
+
+    match /transactions/{txId} {
+      allow get: if isValidId(txId);
+      allow list: if isBoundedQuery(2000);
+      allow create: if isValidId(txId) && isValidTransaction(incoming()) && incoming().id == txId;
+      allow update: if isValidId(txId) && isValidTransaction(incoming()) && incoming().id == txId;
+      allow delete: if isValidId(txId);
+    }
+
+    match /customerCards/{cardId} {
+      allow get: if isValidId(cardId);
+      allow list: if isBoundedQuery(500);
+      allow create: if isValidId(cardId) && isValidCustomerCard(incoming()) && incoming().id == cardId;
+      allow update: if isValidId(cardId) && isValidCustomerCard(incoming()) && incoming().id == cardId;
+      allow delete: if isValidId(cardId);
+    }
+
+    match /spotRentals/{rentalId} {
+      allow get: if isValidId(rentalId);
+      allow list: if isBoundedQuery(500);
+      allow create: if isValidId(rentalId) && isValidSpotRental(incoming()) && incoming().id == rentalId;
+      allow update: if isValidId(rentalId) && isValidSpotRental(incoming()) && incoming().id == rentalId;
+      allow delete: if isValidId(rentalId);
+    }
+
+    match /operators/{operatorId} {
+      allow get: if isValidId(operatorId);
+      allow list: if isBoundedQuery(500);
+      allow create: if isValidId(operatorId) && isValidOperator(incoming()) && incoming().id == operatorId;
+      allow update: if isValidId(operatorId) && isValidOperator(incoming()) && incoming().id == operatorId;
+      allow delete: if isValidId(operatorId);
+    }
+
+    match /shifts/{shiftId} {
+      allow get: if isValidId(shiftId);
+      allow list: if isBoundedQuery(500);
+      allow create: if isValidId(shiftId) && isValidShift(incoming()) && incoming().id == shiftId;
+      allow update: if isValidId(shiftId) && isValidShift(incoming()) && incoming().id == shiftId;
+      allow delete: if isValidId(shiftId);
+    }
+
+    match /lostCards/{cardId} {
+      allow get: if isValidId(cardId);
+      allow list: if isBoundedQuery(500);
+      allow create: if isValidId(cardId) && isValidLostCard(incoming());
+      allow update: if isValidId(cardId) && isValidLostCard(incoming());
+      allow delete: if isValidId(cardId);
+    }
+
+    match /config/{configId} {
+      allow get: if configId == 'pricing';
+      allow list: if false;
+      allow create: if configId == 'pricing' && isValidPricing(incoming());
+      allow update: if configId == 'pricing' && isValidPricing(incoming());
+      allow delete: if false;
+    }
+
+    match /products/{productId} {
+      allow get: if isValidId(productId);
+      allow list: if isBoundedQuery(500);
+      allow create: if isValidId(productId) && isValidProduct(incoming()) && incoming().id == productId;
+      allow update: if isValidId(productId) && isValidProduct(incoming()) && incoming().id == productId;
+      allow delete: if isValidId(productId);
+    }
+
+    match /sales/{saleId} {
+      allow get: if isValidId(saleId);
+      allow list: if isBoundedQuery(2000);
+      allow create: if isValidId(saleId) && isValidSale(incoming()) && incoming().id == saleId;
+      allow update: if isValidId(saleId) && isValidSale(incoming()) && incoming().id == saleId;
+      allow delete: if isValidId(saleId);
+    }
+
+    match /financialAccounts/{accountId} {
+      allow get: if isValidId(accountId);
+      allow list: if isBoundedQuery(500);
+      allow create: if isValidId(accountId) && isValidFinancialAccount(incoming()) && incoming().id == accountId;
+      allow update: if isValidId(accountId) && isValidFinancialAccount(incoming()) && incoming().id == accountId;
+      allow delete: if isValidId(accountId);
+    }
+
+    match /financialOwners/{ownerId} {
+      allow get: if isValidId(ownerId);
+      allow list: if isBoundedQuery(500);
+      allow create: if isValidId(ownerId) && isValidFinancialOwner(incoming()) && incoming().id == ownerId;
+      allow update: if isValidId(ownerId) && isValidFinancialOwner(incoming()) && incoming().id == ownerId;
+      allow delete: if isValidId(ownerId);
+    }
+
+    match /financialEntries/{entryId} {
+      allow get: if isValidId(entryId);
+      allow list: if isBoundedQuery(2000);
+      allow create: if isValidId(entryId) && isValidFinancialEntry(incoming()) && incoming().id == entryId;
+      allow update: if isValidId(entryId) && isValidFinancialEntry(incoming()) && incoming().id == entryId;
+      allow delete: if isValidId(entryId);
+    }
+
+    match /financialPayables/{payableId} {
+      allow get: if isValidId(payableId);
+      allow list: if isBoundedQuery(1000);
+      allow create: if isValidId(payableId) && isValidFinancialPayable(incoming()) && incoming().id == payableId;
+      allow update: if isValidId(payableId) && isValidFinancialPayable(incoming()) && incoming().id == payableId;
+      allow delete: if isValidId(payableId);
+    }
+
+    match /financialCategories/{categoryId} {
+      allow get: if isValidId(categoryId);
+      allow list: if isBoundedQuery(500);
+      allow create: if isValidId(categoryId) && isValidFinancialCategory(incoming()) && incoming().id == categoryId;
+      allow update: if isValidId(categoryId) && isValidFinancialCategory(incoming()) && incoming().id == categoryId;
+      allow delete: if isValidId(categoryId);
     }
   }
 }

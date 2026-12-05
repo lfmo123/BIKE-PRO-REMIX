@@ -78,11 +78,41 @@ export function CheckOutModal({
   const [pixPayload, setPixPayload] = useState<string>('');
   const [pixCopied, setPixCopied] = useState(false);
   const [whatsappPhone, setWhatsappPhone] = useState('');
+  const [lazyPhotoData, setLazyPhotoData] = useState<string | null>(null);
 
   const hourlyEnabled = Boolean(deviceConfig?.enableHourlyPricing);
   const rentalsEnabled = Boolean(deviceConfig?.enableSpotRentals);
 
   const autoAppliedRentalRef = useRef<string | null>(null);
+
+  // Lazy-load vehicle inspection photo only when modal opens (avoids egress on list queries)
+  useEffect(() => {
+    let active = true;
+    if (!vehicle) {
+      setLazyPhotoData(null);
+      return;
+    }
+    if (vehicle.photoData) {
+      setLazyPhotoData(vehicle.photoData);
+      return;
+    }
+    if (!vehicle.hasPhoto) {
+      setLazyPhotoData(null);
+      return;
+    }
+    setLazyPhotoData(null);
+    fetch(`/api/vehicles/${encodeURIComponent(vehicle.id)}/photo`)
+      .then(res => (res.ok ? res.json() : null))
+      .then(data => {
+        if (active && data?.photoData) {
+          setLazyPhotoData(data.photoData);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [vehicle?.id, vehicle?.hasPhoto, vehicle?.photoData]);
 
   // Initialize modal state ONLY when the selected vehicle ID changes (prevents background sync from resetting edits)
   useEffect(() => {
@@ -274,12 +304,12 @@ export function CheckOutModal({
             </div>
             <p className="text-base text-slate-500 dark:text-slate-400 mb-2">{vehicle.ownerName}</p>
 
-            {/* Photo / Damage preview if present */}
-            {(vehicle.photoData || vehicle.damageNotes) && (
+            {/* Photo / Damage preview if present (loaded on demand) */}
+            {(lazyPhotoData || vehicle.hasPhoto || vehicle.photoData || vehicle.damageNotes) && (
               <div className="mb-2.5 p-2 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 flex items-center gap-2.5">
-                {vehicle.photoData && (
+                {(lazyPhotoData || vehicle.photoData) && (
                   <img
-                    src={vehicle.photoData}
+                    src={lazyPhotoData || vehicle.photoData}
                     alt="Foto entrada"
                     className="w-14 h-14 rounded-lg object-cover border border-amber-300 dark:border-amber-700 shrink-0"
                   />
