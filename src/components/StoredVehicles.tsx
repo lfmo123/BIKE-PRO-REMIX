@@ -25,10 +25,11 @@ export function StoredVehicles({ vehicles, pricing, deviceConfig, onCheckOut }: 
   const storedVehicles = vehicles.filter(v => v.status === 'stored');
 
   const filteredVehicles = storedVehicles.filter(v => {
+    const q = searchTerm.toLowerCase();
     const matchesSearch =
-      v.identifier.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      v.ownerName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      v.cardNumber.toLowerCase().includes(searchTerm.toLowerCase());
+      (v.identifier || '').toLowerCase().includes(q) ||
+      (v.ownerName || '').toLowerCase().includes(q) ||
+      (v.cardNumber || '').toLowerCase().includes(q);
     return matchesSearch;
   });
 

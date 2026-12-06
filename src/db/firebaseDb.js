@@ -55,7 +55,7 @@ const MAX_CACHED_PHOTOS = 60;
 
 // Safety query bounds to prevent unbounded full-collection scans
 const LIMIT_VEHICLES_FULL = 2000;
-const LIMIT_VEHICLES_ACTIVE = 600;
+const LIMIT_VEHICLES_ACTIVE = 1000;
 const LIMIT_VEHICLES_RECENT = 600;
 const LIMIT_HISTORY_DEFAULT = 2000;
 const LIMIT_REFERENCE_DEFAULT = 500;
@@ -152,61 +152,79 @@ export async function getVehicles(forceRefresh = false) {
   return getCached(
     'vehicles',
     async () => {
-      const q = query(
-        collection(db, 'vehicles'),
-        orderBy('checkInTime', 'desc'),
-        limit(LIMIT_VEHICLES_FULL)
-      );
-      const snapshot = await getDocs(q);
-      let vehicles = [];
-
       const now = Date.now();
-      const shouldCheckAutoArchive = now - lastAutoArchiveAt >= AUTO_ARCHIVE_INTERVAL_MS;
       const thirtyDaysAgo = now - 2592000000;
+
+      // Always fetch ALL active & stored vehicles separately so vehicles parked
+      // longer than the most recent 2,000 check-ins (e.g. >30 days in Depósito)
+      // are NEVER cut off by the recent-history limit.
+      const [activeAndStoredSnap, recentSnap] = await Promise.all([
+        getDocs(
+          query(
+            collection(db, 'vehicles'),
+            where('status', 'in', ['active', 'stored']),
+            limit(LIMIT_VEHICLES_ACTIVE)
+          )
+        ),
+        getDocs(
+          query(
+            collection(db, 'vehicles'),
+            orderBy('checkInTime', 'desc'),
+            limit(LIMIT_VEHICLES_FULL)
+          )
+        )
+      ]);
+
+      const byId = new Map();
+      const removedDuplicateIds = new Set();
       const activeSpotMap = new Map();
 
-      snapshot.forEach(docSnap => {
+      activeAndStoredSnap.forEach(docSnap => {
         const raw = docSnap.data();
-        // If legacy doc still holds inline photoData, cache it in memory and strip from list payload
         if (raw.photoData && raw.id) {
           cachePhoto(raw.id, raw.photoData);
         }
         const v = stripHeavyVehicleFields(raw);
 
-        if (shouldCheckAutoArchive && v.status === 'active' && v.checkInTime <= thirtyDaysAgo) {
+        if (v.status === 'active' && v.checkInTime <= thirtyDaysAgo) {
           v.status = 'stored';
           updateDoc(docSnap.ref, { status: 'stored' }).catch(console.error);
         }
 
-        if ((v.status === 'active' || v.status === 'stored') && v.cardNumber) {
+        if (v.status === 'active' && v.cardNumber) {
           const existing = activeSpotMap.get(v.cardNumber);
           if (existing) {
             if (v.checkInTime > existing.checkInTime) {
               deleteDoc(doc(db, 'vehicles', existing.id)).catch(console.error);
+              byId.delete(existing.id);
+              removedDuplicateIds.add(existing.id);
               activeSpotMap.set(v.cardNumber, v);
+              byId.set(v.id, v);
             } else {
               deleteDoc(doc(db, 'vehicles', v.id)).catch(console.error);
-              return;
+              removedDuplicateIds.add(v.id);
             }
-          } else {
-            activeSpotMap.set(v.cardNumber, v);
+            return;
           }
+          activeSpotMap.set(v.cardNumber, v);
         }
-        vehicles.push(v);
+
+        byId.set(v.id, v);
       });
 
-      if (shouldCheckAutoArchive) {
-        lastAutoArchiveAt = now;
-      }
+      lastAutoArchiveAt = now;
 
-      vehicles = vehicles.filter(v => {
-        if ((v.status === 'active' || v.status === 'stored') && v.cardNumber) {
-          return activeSpotMap.get(v.cardNumber).id === v.id;
+      recentSnap.forEach(docSnap => {
+        const raw = docSnap.data();
+        const id = raw.id || docSnap.id;
+        if (byId.has(id) || removedDuplicateIds.has(id)) return;
+        if (raw.photoData && raw.id) {
+          cachePhoto(raw.id, raw.photoData);
         }
-        return true;
+        byId.set(id, stripHeavyVehicleFields(raw));
       });
 
-      return vehicles.sort((a, b) => b.checkInTime - a.checkInTime);
+      return Array.from(byId.values()).sort((a, b) => b.checkInTime - a.checkInTime);
     },
     TTL_OPERATIONAL_MS,
     forceRefresh
@@ -219,7 +237,6 @@ export async function getSyncVehicles(windowHours = 48, forceRefresh = false) {
     async () => {
       const now = Date.now();
       const cutoff = now - windowHours * 60 * 60 * 1000;
-      const shouldCheckAutoArchive = now - lastAutoArchiveAt >= AUTO_ARCHIVE_INTERVAL_MS;
       const thirtyDaysAgo = now - 2592000000;
 
       const [activeSnap, recentCompletedSnap] = await Promise.all([
@@ -241,6 +258,7 @@ export async function getSyncVehicles(windowHours = 48, forceRefresh = false) {
       ]);
 
       const byId = new Map();
+      const removedDuplicateIds = new Set();
       const activeSpotMap = new Map();
 
       activeSnap.forEach(docSnap => {
@@ -250,20 +268,23 @@ export async function getSyncVehicles(windowHours = 48, forceRefresh = false) {
         }
         const v = stripHeavyVehicleFields(raw);
 
-        if (shouldCheckAutoArchive && v.status === 'active' && v.checkInTime <= thirtyDaysAgo) {
+        if (v.status === 'active' && v.checkInTime <= thirtyDaysAgo) {
           v.status = 'stored';
           updateDoc(docSnap.ref, { status: 'stored' }).catch(console.error);
         }
-        if (v.cardNumber) {
+
+        if (v.status === 'active' && v.cardNumber) {
           const existing = activeSpotMap.get(v.cardNumber);
           if (existing) {
             if (v.checkInTime > existing.checkInTime) {
               deleteDoc(doc(db, 'vehicles', existing.id)).catch(console.error);
               byId.delete(existing.id);
+              removedDuplicateIds.add(existing.id);
               activeSpotMap.set(v.cardNumber, v);
               byId.set(v.id, v);
             } else {
               deleteDoc(doc(db, 'vehicles', v.id)).catch(console.error);
+              removedDuplicateIds.add(v.id);
             }
             return;
           }
@@ -272,19 +293,16 @@ export async function getSyncVehicles(windowHours = 48, forceRefresh = false) {
         byId.set(v.id, v);
       });
 
-      if (shouldCheckAutoArchive) {
-        lastAutoArchiveAt = now;
-      }
+      lastAutoArchiveAt = now;
 
       recentCompletedSnap.forEach(docSnap => {
         const raw = docSnap.data();
+        const id = raw.id || docSnap.id;
+        if (byId.has(id) || removedDuplicateIds.has(id)) return;
         if (raw.photoData && raw.id) {
           cachePhoto(raw.id, raw.photoData);
         }
-        const v = stripHeavyVehicleFields(raw);
-        if (!byId.has(v.id)) {
-          byId.set(v.id, v);
-        }
+        byId.set(id, stripHeavyVehicleFields(raw));
       });
 
       return Array.from(byId.values()).sort((a, b) => b.checkInTime - a.checkInTime);
