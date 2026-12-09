@@ -56,8 +56,8 @@ interface CashBookProps {
   onAddTransaction: (transaction: Omit<Transaction, 'id'>) => Promise<void>;
   onUpdateTransaction?: (id: string, data: Partial<Transaction>) => Promise<void>;
   onDeleteTransaction: (id: string) => Promise<void>;
-  onPayFiado: (id: string, paymentMethod: string, amount: number, observation?: string) => Promise<void>;
-  onPayFiadoTransaction?: (id: string, paymentMethod: string, amount: number, observation?: string) => Promise<void>;
+  onPayFiado: (id: string, paymentMethod: string, amount: number, observation?: string, discount?: number) => Promise<void>;
+  onPayFiadoTransaction?: (id: string, paymentMethod: string, amount: number, observation?: string, discount?: number) => Promise<void>;
   onOpenFinance?: () => void;
 }
 

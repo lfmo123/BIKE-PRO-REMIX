@@ -609,19 +609,26 @@ export async function checkOutVehicle(
   return result;
 }
 
-export async function payFiado(id, paymentMethod, paymentDate, amountToPay) {
+export async function payFiado(id, paymentMethod, paymentDate, amountToPay, discountAmount = 0) {
   const vehicleRef = doc(db, 'vehicles', id);
   const res = await runTransaction(db, async (tx) => {
     const vehicleSnap = await tx.get(vehicleRef);
     if (!vehicleSnap.exists()) return null;
 
     const currentData = vehicleSnap.data();
+    const totalPrice = Number(currentData.price) || 0;
     const currentPaid = Number(currentData.fiadoPaidAmount) || 0;
-    const newPaid = currentPaid + Number(amountToPay || 0);
-    const isFullyPaid = newPaid >= (Number(currentData.price) || 0);
+    const currentDiscount = Number(currentData.fiadoDiscountAmount) || 0;
+    const remainingBefore = Math.max(0, totalPrice - currentPaid);
+    const appliedPay = Math.min(remainingBefore, Math.max(0, Number(amountToPay) || 0));
+    const appliedDisc = Math.min(Math.max(0, remainingBefore - appliedPay), Math.max(0, Number(discountAmount) || 0));
+    const newPaid = Math.min(totalPrice, Number((currentPaid + appliedPay + appliedDisc).toFixed(2)));
+    const newDiscount = Number((currentDiscount + appliedDisc).toFixed(2));
+    const isFullyPaid = newPaid >= totalPrice - 0.001;
 
     const updatedData = {
       fiadoPaidAmount: newPaid,
+      ...(newDiscount > 0 ? { fiadoDiscountAmount: newDiscount } : {}),
       fiadoPaymentDate: paymentDate,
       fiadoPaymentMethod: paymentMethod,
       ...(isFullyPaid ? { isFiadoPaid: true } : {})
@@ -686,20 +693,26 @@ export async function removeTransaction(id) {
   invalidateCache('transactions');
 }
 
-export async function payFiadoTransaction(id, paymentMethod, paymentDate, amountToPay) {
+export async function payFiadoTransaction(id, paymentMethod, paymentDate, amountToPay, discountAmount = 0) {
   const transRef = doc(db, 'transactions', id);
   const result = await runTransaction(db, async (tx) => {
     const transSnap = await tx.get(transRef);
     if (!transSnap.exists()) return null;
 
     const currentData = transSnap.data();
-    const currentPaid = Number(currentData.fiadoPaidAmount) || 0;
     const totalAmount = Number(currentData.amount) || 0;
-    const newPaid = Math.min(totalAmount, currentPaid + Number(amountToPay || 0));
+    const currentPaid = Number(currentData.fiadoPaidAmount) || 0;
+    const currentDiscount = Number(currentData.fiadoDiscountAmount) || 0;
+    const remainingBefore = Math.max(0, totalAmount - currentPaid);
+    const appliedPay = Math.min(remainingBefore, Math.max(0, Number(amountToPay) || 0));
+    const appliedDisc = Math.min(Math.max(0, remainingBefore - appliedPay), Math.max(0, Number(discountAmount) || 0));
+    const newPaid = Math.min(totalAmount, Number((currentPaid + appliedPay + appliedDisc).toFixed(2)));
+    const newDiscount = Number((currentDiscount + appliedDisc).toFixed(2));
     const isFullyPaid = newPaid >= totalAmount - 0.001;
 
     const updatedData = {
       fiadoPaidAmount: newPaid,
+      ...(newDiscount > 0 ? { fiadoDiscountAmount: newDiscount } : {}),
       fiadoPaymentDate: paymentDate,
       fiadoPaymentMethod: paymentMethod,
       ...(isFullyPaid ? { isFiadoPaid: true } : {})

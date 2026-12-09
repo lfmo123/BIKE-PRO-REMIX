@@ -26,8 +26,8 @@ interface CashBookFiadoCardProps {
   canManageCashbook: boolean;
   deviceConfig?: DeviceFeaturesConfig;
   onOpenSearch: () => void;
-  onPayFiado: (id: string, paymentMethod: string, amount: number, observation?: string) => Promise<void>;
-  onPayFiadoTransaction?: (id: string, paymentMethod: string, amount: number, observation?: string) => Promise<void>;
+  onPayFiado: (id: string, paymentMethod: string, amount: number, observation?: string, discount?: number) => Promise<void>;
+  onPayFiadoTransaction?: (id: string, paymentMethod: string, amount: number, observation?: string, discount?: number) => Promise<void>;
 }
 
 function formatMethodPt(method?: string): string {
@@ -58,10 +58,12 @@ export function CashBookFiadoCard({
   const [payingFiadoId, setPayingFiadoId] = useState<string | null>(null);
   const [fiadoPaymentMethod, setFiadoPaymentMethod] = useState<'cash' | 'machine' | 'pix'>('cash');
   const [fiadoPaymentAmount, setFiadoPaymentAmount] = useState<string>('');
+  const [fiadoPaymentDiscount, setFiadoPaymentDiscount] = useState<string>('');
 
   // Client grouped payoff state
   const [payingClientKey, setPayingClientKey] = useState<string | null>(null);
   const [clientPayAmount, setClientPayAmount] = useState<string>('');
+  const [clientPayDiscount, setClientPayDiscount] = useState<string>('');
   const [clientPayMethod, setClientPayMethod] = useState<'cash' | 'machine' | 'pix'>('cash');
   const [clientPayObs, setClientPayObs] = useState<string>('');
 
@@ -126,23 +128,28 @@ export function CashBookFiadoCard({
 
   const distributePaymentAcrossItems = async (
     items: UnifiedFiadoItem[],
-    totalAmountToDistribute: number,
+    totalCashToDistribute: number,
     method: 'cash' | 'machine' | 'pix',
-    observation?: string
+    observation?: string,
+    totalDiscountToDistribute = 0
   ) => {
-    let remaining = totalAmountToDistribute;
+    let remCash = Math.max(0, Number(totalCashToDistribute) || 0);
+    let remDisc = Math.max(0, Number(totalDiscountToDistribute) || 0);
     const sorted = [...items].sort((a, b) => a.date - b.date);
     for (const item of sorted) {
-      if (remaining <= 0.001) break;
+      if (remCash <= 0.001 && remDisc <= 0.001) break;
       const due = item.remainingAmount;
       if (due <= 0.001) continue;
-      const payHere = Number(Math.min(remaining, due).toFixed(2));
+      const cashHere = Number(Math.min(remCash, due).toFixed(2));
+      const discHere = Number(Math.min(remDisc, Math.max(0, due - cashHere)).toFixed(2));
+      if (cashHere <= 0 && discHere <= 0) continue;
       if (item.kind === 'vehicle') {
-        await onPayFiado(item.id, method, payHere, observation);
+        await onPayFiado(item.id, method, cashHere, observation, discHere);
       } else if (onPayFiadoTransaction) {
-        await onPayFiadoTransaction(item.id, method, payHere, observation);
+        await onPayFiadoTransaction(item.id, method, cashHere, observation, discHere);
       }
-      remaining -= payHere;
+      remCash = Math.max(0, Number((remCash - cashHere).toFixed(2)));
+      remDisc = Math.max(0, Number((remDisc - discHere).toFixed(2)));
     }
   };
 
@@ -161,14 +168,23 @@ export function CashBookFiadoCard({
   };
 
   const handlePayClientGroup = async (group: GroupedClientFiado) => {
-    let amt = parseFloat(clientPayAmount);
-    if (isNaN(amt) || amt <= 0) amt = group.totalRemaining;
-    amt = Math.min(amt, group.totalRemaining);
+    const disc = Math.min(group.totalRemaining, Math.max(0, parseFloat(clientPayDiscount) || 0));
+    const hasExplicitAmt = clientPayAmount.trim() !== '';
+    let amt = hasExplicitAmt ? Math.max(0, parseFloat(clientPayAmount) || 0) : Math.max(0, Number((group.totalRemaining - disc).toFixed(2)));
+    amt = Math.min(amt, Math.max(0, Number((group.totalRemaining - disc).toFixed(2))));
+    if (amt <= 0 && disc <= 0) return;
     setIsProcessingPay(true);
     try {
-      await distributePaymentAcrossItems(group.items, amt, clientPayMethod, clientPayObs || `Baixa cliente: ${group.clientName}`);
+      await distributePaymentAcrossItems(
+        group.items,
+        amt,
+        clientPayMethod,
+        clientPayObs || `Baixa cliente: ${group.clientName}`,
+        disc
+      );
       setPayingClientKey(null);
       setClientPayAmount('');
+      setClientPayDiscount('');
       setClientPayObs('');
     } finally {
       setIsProcessingPay(false);
@@ -413,18 +429,48 @@ export function CashBookFiadoCard({
                   </div>
                 </div>
 
-                {payingFiadoId === item.key ? (
+                {payingFiadoId === item.key ? (() => {
+                  const discVal = Math.min(item.remainingAmount, Math.max(0, parseFloat(fiadoPaymentDiscount) || 0));
+                  const hasAmt = fiadoPaymentAmount.trim() !== '';
+                  const cashVal = hasAmt
+                    ? Math.min(Math.max(0, parseFloat(fiadoPaymentAmount) || 0), Math.max(0, Number((item.remainingAmount - discVal).toFixed(2))))
+                    : Math.max(0, Number((item.remainingAmount - discVal).toFixed(2)));
+                  const totalAbate = Number((cashVal + discVal).toFixed(2));
+                  return (
                   <div className="mt-2.5 space-y-2">
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      max={item.remainingAmount.toFixed(2)}
-                      value={fiadoPaymentAmount}
-                      onChange={(e) => setFiadoPaymentAmount(e.target.value)}
-                      className="w-full text-sm p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 tabular-nums"
-                      placeholder="Valor a abater (vazio = total)"
-                    />
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-0.5">Recebido (R$)</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          max={item.remainingAmount.toFixed(2)}
+                          value={fiadoPaymentAmount}
+                          onChange={(e) => setFiadoPaymentAmount(e.target.value)}
+                          className="w-full text-sm p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 tabular-nums"
+                          placeholder={Math.max(0, item.remainingAmount - discVal).toFixed(2)}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-0.5">Desconto (R$)</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          max={item.remainingAmount.toFixed(2)}
+                          value={fiadoPaymentDiscount}
+                          onChange={(e) => setFiadoPaymentDiscount(e.target.value)}
+                          className="w-full text-sm p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 tabular-nums"
+                          placeholder="0.00"
+                        />
+                      </div>
+                    </div>
+                    {discVal > 0 && (
+                      <div className="text-[11px] bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 rounded-lg px-2.5 py-1.5 tabular-nums">
+                        Abate <span className="font-bold">R$ {totalAbate.toFixed(2)}</span> da dívida (Caixa: R$ {cashVal.toFixed(2)} + Desc.: R$ {discVal.toFixed(2)})
+                      </div>
+                    )}
                     <select
                       value={fiadoPaymentMethod}
                       onChange={(e) => setFiadoPaymentMethod(e.target.value as 'cash' | 'machine' | 'pix')}
@@ -437,26 +483,28 @@ export function CashBookFiadoCard({
                     <div className="flex gap-2">
                       <button
                         type="button"
-                        onClick={() => setPayingFiadoId(null)}
+                        onClick={() => {
+                          setPayingFiadoId(null);
+                          setFiadoPaymentDiscount('');
+                        }}
                         className="flex-1 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg transition-colors"
                       >
                         Cancelar
                       </button>
                       <button
                         type="button"
-                        disabled={isProcessingPay}
+                        disabled={isProcessingPay || totalAbate <= 0}
                         onClick={async () => {
-                          let amt = parseFloat(fiadoPaymentAmount);
-                          if (isNaN(amt) || amt <= 0) amt = item.remainingAmount;
-                          amt = Math.min(amt, item.remainingAmount);
                           setIsProcessingPay(true);
                           try {
                             if (item.kind === 'vehicle') {
-                              await onPayFiado(item.id, fiadoPaymentMethod, amt);
+                              await onPayFiado(item.id, fiadoPaymentMethod, cashVal, undefined, discVal);
                             } else if (onPayFiadoTransaction) {
-                              await onPayFiadoTransaction(item.id, fiadoPaymentMethod, amt);
+                              await onPayFiadoTransaction(item.id, fiadoPaymentMethod, cashVal, undefined, discVal);
                             }
                             setPayingFiadoId(null);
+                            setFiadoPaymentAmount('');
+                            setFiadoPaymentDiscount('');
                           } finally {
                             setIsProcessingPay(false);
                           }
@@ -467,7 +515,8 @@ export function CashBookFiadoCard({
                       </button>
                     </div>
                   </div>
-                ) : (
+                  );
+                })() : (
                   <div className="flex gap-2 mt-2">
                     {canManageCashbook && (
                       <button
@@ -476,6 +525,7 @@ export function CashBookFiadoCard({
                           setPayingFiadoId(item.key);
                           setFiadoPaymentMethod('cash');
                           setFiadoPaymentAmount('');
+                          setFiadoPaymentDiscount('');
                         }}
                         className="flex-1 py-1.5 text-xs font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 rounded-lg transition-colors"
                       >
@@ -526,18 +576,48 @@ export function CashBookFiadoCard({
                   </span>
                 </div>
 
-                {payingClientKey === group.clientKey ? (
+                {payingClientKey === group.clientKey ? (() => {
+                  const discVal = Math.min(group.totalRemaining, Math.max(0, parseFloat(clientPayDiscount) || 0));
+                  const hasAmt = clientPayAmount.trim() !== '';
+                  const cashVal = hasAmt
+                    ? Math.min(Math.max(0, parseFloat(clientPayAmount) || 0), Math.max(0, Number((group.totalRemaining - discVal).toFixed(2))))
+                    : Math.max(0, Number((group.totalRemaining - discVal).toFixed(2)));
+                  const totalAbate = Number((cashVal + discVal).toFixed(2));
+                  return (
                   <div className="mt-2.5 space-y-2 pt-2 border-t border-slate-200/70 dark:border-slate-700">
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0.01"
-                      max={group.totalRemaining.toFixed(2)}
-                      value={clientPayAmount}
-                      onChange={(e) => setClientPayAmount(e.target.value)}
-                      className="w-full text-sm p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 tabular-nums"
-                      placeholder={`Valor a abater (vazio = R$ ${group.totalRemaining.toFixed(2)})`}
-                    />
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-0.5">Recebido (R$)</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          max={group.totalRemaining.toFixed(2)}
+                          value={clientPayAmount}
+                          onChange={(e) => setClientPayAmount(e.target.value)}
+                          className="w-full text-sm p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 tabular-nums"
+                          placeholder={Math.max(0, group.totalRemaining - discVal).toFixed(2)}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-0.5">Desconto (R$)</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          max={group.totalRemaining.toFixed(2)}
+                          value={clientPayDiscount}
+                          onChange={(e) => setClientPayDiscount(e.target.value)}
+                          className="w-full text-sm p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 tabular-nums"
+                          placeholder="0.00"
+                        />
+                      </div>
+                    </div>
+                    {discVal > 0 && (
+                      <div className="text-[11px] bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 rounded-lg px-2.5 py-1.5 tabular-nums">
+                        Abate <span className="font-bold">R$ {totalAbate.toFixed(2)}</span> da dívida (Caixa: R$ {cashVal.toFixed(2)} + Desc.: R$ {discVal.toFixed(2)})
+                      </div>
+                    )}
                     <input
                       type="text"
                       value={clientPayObs}
@@ -557,14 +637,17 @@ export function CashBookFiadoCard({
                     <div className="flex gap-2">
                       <button
                         type="button"
-                        onClick={() => setPayingClientKey(null)}
+                        onClick={() => {
+                          setPayingClientKey(null);
+                          setClientPayDiscount('');
+                        }}
                         className="flex-1 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 rounded-lg"
                       >
                         Cancelar
                       </button>
                       <button
                         type="button"
-                        disabled={isProcessingPay}
+                        disabled={isProcessingPay || totalAbate <= 0}
                         onClick={() => handlePayClientGroup(group)}
                         className="flex-1 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg disabled:opacity-50"
                       >
@@ -572,7 +655,8 @@ export function CashBookFiadoCard({
                       </button>
                     </div>
                   </div>
-                ) : (
+                  );
+                })() : (
                   <div className="flex gap-2 mt-2">
                     {canManageCashbook && (
                       <button
@@ -580,6 +664,7 @@ export function CashBookFiadoCard({
                         onClick={() => {
                           setPayingClientKey(group.clientKey);
                           setClientPayAmount('');
+                          setClientPayDiscount('');
                           setClientPayObs('');
                           setClientPayMethod('cash');
                         }}

@@ -59,7 +59,7 @@ service cloud.firestore {
           'id', 'type', 'identifier', 'ownerName', 'cardNumber', 'checkInTime', 'checkOutTime',
           'status', 'price', 'paymentMethod', 'customerCardId', 'rentalId',
           'cardLost', 'lostCardName', 'lostCardPhone',
-          'isFiadoPaid', 'fiadoPaymentDate', 'fiadoPaidAmount', 'fiadoPaymentMethod',
+          'isFiadoPaid', 'fiadoPaymentDate', 'fiadoPaidAmount', 'fiadoDiscountAmount', 'fiadoPaymentMethod',
           'damageNotes', 'photoData', 'hasPhoto', 'operatorName', 'checkOutOperatorName', 'qrCode'
         ])
         && isValidId(data.id)
@@ -83,6 +83,7 @@ service cloud.firestore {
         && isOptBool(data, 'isFiadoPaid')
         && isOptNum(data, 'fiadoPaymentDate')
         && isOptNum(data, 'fiadoPaidAmount')
+        && isOptNum(data, 'fiadoDiscountAmount')
         && isOptStr(data, 'fiadoPaymentMethod', 64)
         && isOptStr(data, 'damageNotes', 2000)
         && isOptStr(data, 'photoData', 900000)
@@ -113,7 +114,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'description', 'amount', 'date', 'type', 'operator', 'category',
           'paymentMethod', 'cardId', 'cardNumber', 'ownerName', 'rentalId',
-          'isFiadoPaid', 'fiadoPaidAmount', 'fiadoPaymentDate', 'fiadoPaymentMethod',
+          'isFiadoPaid', 'fiadoPaidAmount', 'fiadoDiscountAmount', 'fiadoPaymentDate', 'fiadoPaymentMethod',
           'editedAt', 'editedBy'
         ])
         && isValidId(data.id)
@@ -130,6 +131,7 @@ service cloud.firestore {
         && isOptStr(data, 'rentalId', 128)
         && isOptBool(data, 'isFiadoPaid')
         && isOptNum(data, 'fiadoPaidAmount')
+        && isOptNum(data, 'fiadoDiscountAmount')
         && isOptNum(data, 'fiadoPaymentDate')
         && isOptStr(data, 'fiadoPaymentMethod', 64)
         && isOptNum(data, 'editedAt')

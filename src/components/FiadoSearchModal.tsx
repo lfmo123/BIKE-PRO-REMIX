@@ -11,8 +11,8 @@ interface FiadoSearchModalProps {
   vehicles: ParkedVehicle[];
   transactions?: Transaction[];
   deviceConfig?: DeviceFeaturesConfig;
-  onPayFiado: (id: string, paymentMethod: string, amount: number, observation?: string) => Promise<void>;
-  onPayFiadoTransaction?: (id: string, paymentMethod: string, amount: number, observation?: string) => Promise<void>;
+  onPayFiado: (id: string, paymentMethod: string, amount: number, observation?: string, discount?: number) => Promise<void>;
+  onPayFiadoTransaction?: (id: string, paymentMethod: string, amount: number, observation?: string, discount?: number) => Promise<void>;
 }
 
 interface UnifiedFiadoSearchItem {
@@ -24,6 +24,7 @@ interface UnifiedFiadoSearchItem {
   cardNumber: string;
   price: number;
   paidAmount: number;
+  discountAmount: number;
   isPaid: boolean;
   date: number;
   fiadoPaymentDate?: number;
@@ -43,6 +44,7 @@ export function FiadoSearchModal({ isOpen, onClose, vehicles, transactions = [],
   // Quick pay state
   const [payingId, setPayingId] = useState<string | null>(null);
   const [payAmount, setPayAmount] = useState<string>('');
+  const [payDiscount, setPayDiscount] = useState<string>('');
   const [payMethod, setPayMethod] = useState<'cash' | 'machine' | 'card' | 'pix'>('cash');
   const [payObs, setPayObs] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -60,6 +62,7 @@ export function FiadoSearchModal({ isOpen, onClose, vehicles, transactions = [],
         cardNumber: v.cardNumber || '-',
         price: Number(v.price) || 0,
         paidAmount: Number(v.fiadoPaidAmount) || 0,
+        discountAmount: Number(v.fiadoDiscountAmount) || 0,
         isPaid: !!v.isFiadoPaid,
         date: v.checkOutTime || v.checkInTime || 0,
         fiadoPaymentDate: v.fiadoPaymentDate,
@@ -83,6 +86,7 @@ export function FiadoSearchModal({ isOpen, onClose, vehicles, transactions = [],
           cardNumber: cardNum,
           price: Number(t.amount) || 0,
           paidAmount: Number(t.fiadoPaidAmount) || 0,
+          discountAmount: Number(t.fiadoDiscountAmount) || 0,
           isPaid: !!t.isFiadoPaid,
           date: t.date || 0,
           fiadoPaymentDate: t.fiadoPaymentDate,
@@ -155,19 +159,20 @@ export function FiadoSearchModal({ isOpen, onClose, vehicles, transactions = [],
     setIsSubmitting(true);
     try {
       const remaining = item.isPaid ? 0 : Math.max(0, item.price - item.paidAmount);
-      let amt = parseFloat(payAmount);
-      if (isNaN(amt) || amt <= 0) {
-        amt = remaining;
-      }
-      amt = Math.min(amt, remaining);
+      const disc = Math.min(remaining, Math.max(0, parseFloat(payDiscount) || 0));
+      const hasExplicitAmt = payAmount.trim() !== '';
+      let amt = hasExplicitAmt ? Math.max(0, parseFloat(payAmount) || 0) : Math.max(0, Number((remaining - disc).toFixed(2)));
+      amt = Math.min(amt, Math.max(0, Number((remaining - disc).toFixed(2))));
+      if (amt <= 0 && disc <= 0) return;
 
       if (item.kind === 'vehicle') {
-        await onPayFiado(item.id, payMethod, amt, payObs);
+        await onPayFiado(item.id, payMethod, amt, payObs, disc);
       } else if (onPayFiadoTransaction) {
-        await onPayFiadoTransaction(item.id, payMethod, amt, payObs);
+        await onPayFiadoTransaction(item.id, payMethod, amt, payObs, disc);
       }
       setPayingId(null);
       setPayAmount('');
+      setPayDiscount('');
       setPayObs('');
     } catch (err) {
       console.error(err);
@@ -394,6 +399,7 @@ export function FiadoSearchModal({ isOpen, onClose, vehicles, transactions = [],
                             onClick={() => {
                               setPayingId(isPayingThis ? null : item.key);
                               setPayAmount(remaining.toFixed(2));
+                              setPayDiscount('');
                               setPayMethod('cash');
                               setPayObs('');
                             }}
@@ -424,22 +430,48 @@ export function FiadoSearchModal({ isOpen, onClose, vehicles, transactions = [],
                   </div>
 
                   {/* Inline Pay Box */}
-                  {isPayingThis && (
+                  {isPayingThis && (() => {
+                    const discVal = Math.min(remaining, Math.max(0, parseFloat(payDiscount) || 0));
+                    const hasAmt = payAmount.trim() !== '';
+                    const cashVal = hasAmt
+                      ? Math.min(Math.max(0, parseFloat(payAmount) || 0), Math.max(0, Number((remaining - discVal).toFixed(2))))
+                      : Math.max(0, Number((remaining - discVal).toFixed(2)));
+                    const totalAbate = Number((cashVal + discVal).toFixed(2));
+                    return (
                     <div className="p-4 bg-emerald-50 border-t border-emerald-200 space-y-3">
                       <p className="text-xs font-bold text-emerald-900 flex items-center gap-1">
                         <CheckCircle className="w-4 h-4 text-emerald-600" />
                         Registrar Pagamento do Fiado para {item.ownerName} (Cartão {item.cardNumber})
                       </p>
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                         <div>
-                          <label className="block text-xs font-medium text-slate-700 mb-1">Valor Abatido (R$)</label>
+                          <label className="block text-xs font-medium text-slate-700 mb-1">Valor Recebido (R$)</label>
                           <input
                             type="number"
                             step="0.01"
+                            min="0"
                             max={remaining}
                             value={payAmount}
                             onChange={(e) => setPayAmount(e.target.value)}
-                            className="w-full text-sm p-2 rounded-lg border border-slate-300 bg-white"
+                            className="w-full text-sm p-2 rounded-lg border border-slate-300 bg-white tabular-nums"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-slate-700 mb-1">Desconto Operador (R$)</label>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            max={remaining}
+                            placeholder="0.00"
+                            value={payDiscount}
+                            onChange={(e) => {
+                              const nextDiscStr = e.target.value;
+                              setPayDiscount(nextDiscStr);
+                              const nextDisc = Math.min(remaining, Math.max(0, parseFloat(nextDiscStr) || 0));
+                              setPayAmount(Math.max(0, Number((remaining - nextDisc).toFixed(2))).toFixed(2));
+                            }}
+                            className="w-full text-sm p-2 rounded-lg border border-slate-300 bg-white tabular-nums"
                           />
                         </div>
                         <div>
@@ -465,9 +497,17 @@ export function FiadoSearchModal({ isOpen, onClose, vehicles, transactions = [],
                           />
                         </div>
                       </div>
+                      {discVal > 0 && (
+                        <div className="text-xs bg-white border border-emerald-200 text-emerald-900 rounded-lg px-3 py-2 tabular-nums">
+                          Total abatido da dívida: <strong className="text-emerald-700">R$ {totalAbate.toFixed(2)}</strong> (entra no caixa: <strong>R$ {cashVal.toFixed(2)}</strong> + desconto do operador: <strong>R$ {discVal.toFixed(2)}</strong>)
+                        </div>
+                      )}
                       <div className="flex justify-end gap-2 pt-1">
                         <button
-                          onClick={() => setPayingId(null)}
+                          onClick={() => {
+                            setPayingId(null);
+                            setPayDiscount('');
+                          }}
                           disabled={isSubmitting}
                           className="px-3 py-1.5 text-xs font-medium text-slate-600 bg-white hover:bg-slate-100 rounded-lg border border-slate-300"
                         >
@@ -475,14 +515,15 @@ export function FiadoSearchModal({ isOpen, onClose, vehicles, transactions = [],
                         </button>
                         <button
                           onClick={() => handlePay(item)}
-                          disabled={isSubmitting}
-                          className="px-4 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-sm"
+                          disabled={isSubmitting || totalAbate <= 0}
+                          className="px-4 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-sm disabled:opacity-50"
                         >
                           {isSubmitting ? 'Gravando...' : 'Confirmar Pagamento'}
                         </button>
                       </div>
                     </div>
-                  )}
+                    );
+                  })()}
 
                   {/* Expanded Origin & Timeline Details */}
                   {isExpanded && (
@@ -548,7 +589,12 @@ export function FiadoSearchModal({ isOpen, onClose, vehicles, transactions = [],
                               )}
                               {paid > 0 && (
                                 <div className="text-xs text-slate-600">
-                                  Já Pago: <strong className="text-emerald-700">R$ {paid.toFixed(2)}</strong>
+                                  Já Abatido: <strong className="text-emerald-700">R$ {paid.toFixed(2)}</strong>
+                                </div>
+                              )}
+                              {item.discountAmount > 0 && (
+                                <div className="text-xs text-amber-700">
+                                  Desconto Concedido: <strong>R$ {item.discountAmount.toFixed(2)}</strong>
                                 </div>
                               )}
                             </div>
@@ -592,7 +638,12 @@ export function FiadoSearchModal({ isOpen, onClose, vehicles, transactions = [],
                             )}
                             {paid > 0 && (
                               <div className="text-xs text-slate-600">
-                                Já Pago: <strong className="text-emerald-700">R$ {paid.toFixed(2)}</strong>
+                                Já Abatido: <strong className="text-emerald-700">R$ {paid.toFixed(2)}</strong>
+                              </div>
+                            )}
+                            {item.discountAmount > 0 && (
+                              <div className="text-xs text-amber-700">
+                                Desconto Concedido: <strong>R$ {item.discountAmount.toFixed(2)}</strong>
                               </div>
                             )}
                           </div>

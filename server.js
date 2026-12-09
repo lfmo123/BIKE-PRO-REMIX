@@ -26,6 +26,14 @@ async function startServer() {
   const envDbType = process.env.DB_TYPE;
   let dbType = ['mysql', 'json'].includes(envDbType) ? envDbType : 'firebase';
 
+  // Inicia o middleware do Vite em paralelo com o teste do Firebase para reduzir tempo de boot
+  const vitePromise = process.env.NODE_ENV !== 'production'
+    ? createViteServer({
+        server: { middlewareMode: true },
+        appType: 'spa',
+      })
+    : Promise.resolve(null);
+
   if (dbType === 'firebase') {
     // Testa conectividade real com o Firebase (detecta PERMISSION_DENIED / Billing desabilitado / offline)
     try {
@@ -77,8 +85,12 @@ async function startServer() {
     console.log("Banco de dados local (JSON) inicializado com sucesso.");
   }
   
-  // Start backup service for whatever database we are using 
-  initBackupService(dbType);
+  // Start backup service for whatever database we are using
+  try {
+    initBackupService(dbType);
+  } catch (backupErr) {
+    console.error('Falha ao inicializar serviço de backup:', backupErr);
+  }
 
   // ------------------------------------
   // Zero-Read Sync Version Registry
@@ -493,26 +505,39 @@ async function startServer() {
   app.put('/api/vehicles/:id/pay-fiado', async (req, res) => {
     try {
       const { id } = req.params;
-      const { paymentMethod, amount, observation } = req.body;
+      const { paymentMethod, amount, discount, observation, operator } = req.body;
       const paymentDate = Date.now();
+      const payAmount = Math.max(0, Number(amount) || 0);
+      const discountAmount = Math.max(0, Number(discount) || 0);
+
+      if (payAmount <= 0 && discountAmount <= 0) {
+        return res.status(400).json({ error: 'Informe um valor recebido ou desconto maior que zero.' });
+      }
       
       let vehicle;
       
       if (dbType === 'firebase') {
-        vehicle = await firebaseDb.payFiado(id, paymentMethod, paymentDate, amount);
+        vehicle = await firebaseDb.payFiado(id, paymentMethod, paymentDate, payAmount, discountAmount);
       } else if (dbType === 'mysql') {
         const mysqlDb = await import('./src/db/mysqlDb.js');
-        vehicle = await mysqlDb.payFiado(id, paymentMethod, paymentDate, amount);
+        vehicle = await mysqlDb.payFiado(id, paymentMethod, paymentDate, payAmount, discountAmount);
       } else {
         const db = readDb();
         const vehicleIndex = db.vehicles.findIndex(v => v.id === id);
         if (vehicleIndex === -1) return res.status(404).json({ error: 'Vehicle not found' });
         
-        const currentPaid = db.vehicles[vehicleIndex].fiadoPaidAmount || 0;
-        const newPaid = currentPaid + amount;
-        const isFullyPaid = newPaid >= db.vehicles[vehicleIndex].price;
+        const totalPrice = Number(db.vehicles[vehicleIndex].price) || 0;
+        const currentPaid = Number(db.vehicles[vehicleIndex].fiadoPaidAmount) || 0;
+        const currentDiscount = Number(db.vehicles[vehicleIndex].fiadoDiscountAmount) || 0;
+        const remainingBefore = Math.max(0, totalPrice - currentPaid);
+        const appliedPay = Math.min(remainingBefore, payAmount);
+        const appliedDisc = Math.min(Math.max(0, remainingBefore - appliedPay), discountAmount);
+        const newPaid = Math.min(totalPrice, Number((currentPaid + appliedPay + appliedDisc).toFixed(2)));
+        const newDiscount = Number((currentDiscount + appliedDisc).toFixed(2));
+        const isFullyPaid = newPaid >= totalPrice - 0.001;
         
         db.vehicles[vehicleIndex].fiadoPaidAmount = newPaid;
+        if (newDiscount > 0) db.vehicles[vehicleIndex].fiadoDiscountAmount = newDiscount;
         db.vehicles[vehicleIndex].fiadoPaymentDate = paymentDate;
         db.vehicles[vehicleIndex].fiadoPaymentMethod = paymentMethod;
         if (isFullyPaid) {
@@ -524,37 +549,45 @@ async function startServer() {
       
       if (!vehicle) return res.status(404).json({ error: 'Vehicle not found' });
       
-      // Also add transaction
-      const transId = Math.random().toString(36).substring(2, 9);
-      const paymentText = paymentMethod === 'machine' ? 'MÁQUINA' :
-                          paymentMethod === 'card' ? 'CARTÃO' :
-                          paymentMethod === 'cash' ? 'DINHEIRO' :
-                          paymentMethod === 'pix' ? 'PIX' :
-                          paymentMethod ? paymentMethod.toUpperCase() : 'N/A';
-                          
-      let descriptionStr = `Baixa de Fiado: ${vehicle.identifier} (${paymentText})`;
-      if (observation) {
-        descriptionStr += ` - Obs: ${observation}`;
-      }
-                          
-      const newTransaction = {
-        id: transId,
-        description: descriptionStr,
-        amount: amount,
-        date: paymentDate,
-        type: 'income'
-      };
-      
-      if (dbType === 'firebase') {
-        await firebaseDb.addTransaction(newTransaction);
-      } else if (dbType === 'mysql') {
-        const mysqlDb = await import('./src/db/mysqlDb.js');
-        await mysqlDb.addTransaction(newTransaction);
-      } else {
-        const db = readDb();
-        if (!db.transactions) db.transactions = [];
-        db.transactions.push(newTransaction);
-        writeDb(db);
+      // Only record cashbox income for the actual money received (excluding discount)
+      if (payAmount > 0) {
+        const transId = Math.random().toString(36).substring(2, 9);
+        const paymentText = paymentMethod === 'machine' ? 'MÁQUINA' :
+                            paymentMethod === 'card' ? 'CARTÃO' :
+                            paymentMethod === 'cash' ? 'DINHEIRO' :
+                            paymentMethod === 'pix' ? 'PIX' :
+                            paymentMethod ? paymentMethod.toUpperCase() : 'N/A';
+                            
+        let descriptionStr = `Baixa de Fiado: ${vehicle.identifier} (${paymentText})`;
+        if (discountAmount > 0) {
+          descriptionStr += ` (Desc. R$ ${discountAmount.toFixed(2)}${operator ? ` · Op: ${operator}` : ''})`;
+        }
+        if (observation) {
+          descriptionStr += ` - Obs: ${observation}`;
+        }
+                            
+        const newTransaction = {
+          id: transId,
+          description: descriptionStr,
+          amount: payAmount,
+          date: paymentDate,
+          type: 'income',
+          paymentMethod,
+          ...(operator ? { operator } : {}),
+          ...(discountAmount > 0 ? { fiadoDiscountAmount: discountAmount } : {})
+        };
+        
+        if (dbType === 'firebase') {
+          await firebaseDb.addTransaction(newTransaction);
+        } else if (dbType === 'mysql') {
+          const mysqlDb = await import('./src/db/mysqlDb.js');
+          await mysqlDb.addTransaction(newTransaction);
+        } else {
+          const db = readDb();
+          if (!db.transactions) db.transactions = [];
+          db.transactions.push(newTransaction);
+          writeDb(db);
+        }
       }
       
       res.json(vehicle);
@@ -568,17 +601,22 @@ async function startServer() {
   app.put('/api/transactions/:id/pay-fiado', async (req, res) => {
     try {
       const { id } = req.params;
-      const { paymentMethod, amount, observation, operator } = req.body;
+      const { paymentMethod, amount, discount, observation, operator } = req.body;
       const paymentDate = Date.now();
-      const payAmount = Number(amount) || 0;
+      const payAmount = Math.max(0, Number(amount) || 0);
+      const discountAmount = Math.max(0, Number(discount) || 0);
+
+      if (payAmount <= 0 && discountAmount <= 0) {
+        return res.status(400).json({ error: 'Informe um valor recebido ou desconto maior que zero.' });
+      }
 
       let updatedTx;
 
       if (dbType === 'firebase') {
-        updatedTx = await firebaseDb.payFiadoTransaction(id, paymentMethod, paymentDate, payAmount);
+        updatedTx = await firebaseDb.payFiadoTransaction(id, paymentMethod, paymentDate, payAmount, discountAmount);
       } else if (dbType === 'mysql') {
         const mysqlDb = await import('./src/db/mysqlDb.js');
-        updatedTx = await mysqlDb.payFiadoTransaction(id, paymentMethod, paymentDate, payAmount);
+        updatedTx = await mysqlDb.payFiadoTransaction(id, paymentMethod, paymentDate, payAmount, discountAmount);
       } else {
         const db = readDb();
         if (!db.transactions) db.transactions = [];
@@ -586,11 +624,17 @@ async function startServer() {
         if (txIndex === -1) return res.status(404).json({ error: 'Transaction not found' });
 
         const currentPaid = Number(db.transactions[txIndex].fiadoPaidAmount) || 0;
+        const currentDiscount = Number(db.transactions[txIndex].fiadoDiscountAmount) || 0;
         const totalAmt = Number(db.transactions[txIndex].amount) || 0;
-        const newPaid = Math.min(totalAmt, currentPaid + payAmount);
+        const remainingBefore = Math.max(0, totalAmt - currentPaid);
+        const appliedPay = Math.min(remainingBefore, payAmount);
+        const appliedDisc = Math.min(Math.max(0, remainingBefore - appliedPay), discountAmount);
+        const newPaid = Math.min(totalAmt, Number((currentPaid + appliedPay + appliedDisc).toFixed(2)));
+        const newDiscount = Number((currentDiscount + appliedDisc).toFixed(2));
         const isFullyPaid = newPaid >= totalAmt - 0.001;
 
         db.transactions[txIndex].fiadoPaidAmount = newPaid;
+        if (newDiscount > 0) db.transactions[txIndex].fiadoDiscountAmount = newDiscount;
         db.transactions[txIndex].fiadoPaymentDate = paymentDate;
         db.transactions[txIndex].fiadoPaymentMethod = paymentMethod;
         if (isFullyPaid) {
@@ -602,42 +646,48 @@ async function startServer() {
 
       if (!updatedTx) return res.status(404).json({ error: 'Transaction not found' });
 
-      const transId = Math.random().toString(36).substring(2, 9);
-      const paymentText = paymentMethod === 'machine' ? 'MÁQUINA' :
-                          paymentMethod === 'card' ? 'CARTÃO' :
-                          paymentMethod === 'cash' ? 'DINHEIRO' :
-                          paymentMethod === 'pix' ? 'PIX' :
-                          paymentMethod ? paymentMethod.toUpperCase() : 'N/A';
+      if (payAmount > 0) {
+        const transId = Math.random().toString(36).substring(2, 9);
+        const paymentText = paymentMethod === 'machine' ? 'MÁQUINA' :
+                            paymentMethod === 'card' ? 'CARTÃO' :
+                            paymentMethod === 'cash' ? 'DINHEIRO' :
+                            paymentMethod === 'pix' ? 'PIX' :
+                            paymentMethod ? paymentMethod.toUpperCase() : 'N/A';
 
-      const cleanOrigin = (updatedTx.description || 'Fiado de Cartão').replace(/\s*\(FIADO\)\s*/gi, ' ').trim();
-      let descriptionStr = `Baixa de Fiado: ${cleanOrigin} (${paymentText})`;
-      if (observation) {
-        descriptionStr += ` - Obs: ${observation}`;
-      }
+        const cleanOrigin = (updatedTx.description || 'Fiado de Cartão').replace(/\s*\(FIADO\)\s*/gi, ' ').trim();
+        let descriptionStr = `Baixa de Fiado: ${cleanOrigin} (${paymentText})`;
+        if (discountAmount > 0) {
+          descriptionStr += ` (Desc. R$ ${discountAmount.toFixed(2)}${operator ? ` · Op: ${operator}` : ''})`;
+        }
+        if (observation) {
+          descriptionStr += ` - Obs: ${observation}`;
+        }
 
-      const settlementTransaction = {
-        id: transId,
-        description: descriptionStr,
-        amount: payAmount,
-        date: paymentDate,
-        type: 'income',
-        paymentMethod,
-        ...(operator ? { operator } : {}),
-        ...(updatedTx.cardId ? { cardId: updatedTx.cardId } : {}),
-        ...(updatedTx.cardNumber ? { cardNumber: updatedTx.cardNumber } : {}),
-        ...(updatedTx.ownerName ? { ownerName: updatedTx.ownerName } : {})
-      };
+        const settlementTransaction = {
+          id: transId,
+          description: descriptionStr,
+          amount: payAmount,
+          date: paymentDate,
+          type: 'income',
+          paymentMethod,
+          ...(operator ? { operator } : {}),
+          ...(discountAmount > 0 ? { fiadoDiscountAmount: discountAmount } : {}),
+          ...(updatedTx.cardId ? { cardId: updatedTx.cardId } : {}),
+          ...(updatedTx.cardNumber ? { cardNumber: updatedTx.cardNumber } : {}),
+          ...(updatedTx.ownerName ? { ownerName: updatedTx.ownerName } : {})
+        };
 
-      if (dbType === 'firebase') {
-        await firebaseDb.addTransaction(settlementTransaction);
-      } else if (dbType === 'mysql') {
-        const mysqlDb = await import('./src/db/mysqlDb.js');
-        await mysqlDb.addTransaction(settlementTransaction);
-      } else {
-        const db = readDb();
-        if (!db.transactions) db.transactions = [];
-        db.transactions.push(settlementTransaction);
-        writeDb(db);
+        if (dbType === 'firebase') {
+          await firebaseDb.addTransaction(settlementTransaction);
+        } else if (dbType === 'mysql') {
+          const mysqlDb = await import('./src/db/mysqlDb.js');
+          await mysqlDb.addTransaction(settlementTransaction);
+        } else {
+          const db = readDb();
+          if (!db.transactions) db.transactions = [];
+          db.transactions.push(settlementTransaction);
+          writeDb(db);
+        }
       }
 
       // If this fiado was for a CustomerCard and it's now fully paid, update card's lastPaymentMethod if no other unpaid fiados remain for that card
@@ -2498,11 +2548,10 @@ async function startServer() {
 
   // --- Vite Middleware ---
   if (process.env.NODE_ENV !== 'production') {
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
-    });
-    app.use(vite.middlewares);
+    const vite = await vitePromise;
+    if (vite) {
+      app.use(vite.middlewares);
+    }
   } else {
     // Para ambientes como a Hostinger, garantimos resolução limpa da pasta estática 'dist' 
     const staticPath = path.resolve(process.cwd(), 'dist');
@@ -2512,9 +2561,16 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Server running on http://localhost:${PORT}`);
+  });
+  server.on('error', (err) => {
+    console.error('Fatal HTTP server error:', err);
+    process.exit(1);
   });
 }
 
-startServer();
+startServer().catch((err) => {
+  console.error('Fatal error starting server:', err);
+  process.exit(1);
+});

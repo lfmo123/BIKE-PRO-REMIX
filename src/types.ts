@@ -47,6 +47,7 @@ export interface ParkedVehicle {
   isFiadoPaid?: boolean;
   fiadoPaymentDate?: number;
   fiadoPaidAmount?: number;
+  fiadoDiscountAmount?: number;
   fiadoPaymentMethod?: string;
   // Optional modern fields (used when respective device features are enabled)
   damageNotes?: string;
@@ -90,6 +91,7 @@ export interface Transaction {
   rentalId?: string;
   isFiadoPaid?: boolean;
   fiadoPaidAmount?: number;
+  fiadoDiscountAmount?: number;
   fiadoPaymentDate?: number;
   fiadoPaymentMethod?: string;
   editedAt?: number;

@@ -11,6 +11,7 @@ interface CustomerCardsProps {
   cards: CustomerCard[];
   vehicles?: ParkedVehicle[];
   transactions?: Transaction[];
+  activeOperator?: string;
   deviceConfig?: DeviceFeaturesConfig;
   onAddCard: (card: Omit<CustomerCard, 'id'>) => Promise<void>;
   onUpdateCard: (id: string, card: Partial<CustomerCard>) => Promise<void>;
@@ -22,6 +23,7 @@ export function CustomerCards({
   cards,
   vehicles = [],
   transactions = [],
+  activeOperator,
   deviceConfig,
   onAddCard,
   onUpdateCard,
@@ -42,7 +44,7 @@ export function CustomerCards({
   const [transactionAmount, setTransactionAmount] = useState('');
   const [transactionDiscount, setTransactionDiscount] = useState('');
   const [transactionType, setTransactionType] = useState<'add' | 'refund'>('add');
-  const [transactionPaymentMethod, setTransactionPaymentMethod] = useState<'cash' | 'machine' | 'fiado'>('cash');
+  const [transactionPaymentMethod, setTransactionPaymentMethod] = useState<'cash' | 'machine' | 'pix' | 'fiado'>('cash');
   const [deletingCardId, setDeletingCardId] = useState<string | null>(null);
   const [deletePassword, setDeletePassword] = useState('');
   const [deleteError, setDeleteError] = useState('');
@@ -257,9 +259,11 @@ export function CustomerCards({
               ? 'Dinheiro'
               : card.lastPaymentMethod === 'machine'
                 ? 'Máquina'
-                : card.lastPaymentMethod === 'fiado'
-                  ? 'Fiado'
-                  : '';
+                : card.lastPaymentMethod === 'pix'
+                  ? 'PIX'
+                  : card.lastPaymentMethod === 'fiado'
+                    ? 'Fiado'
+                    : '';
           const expiryInfo = getExpiryInfo(card.expirationDate);
 
           return (
@@ -457,7 +461,11 @@ export function CustomerCards({
               {transactionCard.cardNumber})
             </p>
 
-            <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Valor (R$)</label>
+            <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+              {transactionType === 'add' && transactionCard.type === 'prepaid'
+                ? 'Valor do Crédito no Cartão (R$)'
+                : 'Valor (R$)'}
+            </label>
             <input
               type="number"
               min="0"
@@ -468,17 +476,27 @@ export function CustomerCards({
               placeholder="0.00"
             />
 
-            {transactionType === 'add' && transactionCard.type === 'postpaid' && (
+            {transactionType === 'add' && (
               <>
-                <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Desconto (R$)</label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-sm font-medium text-slate-700 dark:text-slate-300">
+                    Desconto do Operador (R$)
+                  </label>
+                  {activeOperator && (
+                    <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                      Op: {activeOperator}
+                    </span>
+                  )}
+                </div>
                 <input
                   type="number"
                   min="0"
                   step="0.01"
+                  max={transactionCard.type === 'prepaid' && transactionAmount ? transactionAmount : undefined}
                   value={transactionDiscount}
                   onChange={e => setTransactionDiscount(e.target.value)}
                   className="w-full px-4 py-3 border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 rounded-xl mb-4 text-lg focus:ring-2 focus:ring-emerald-500"
-                  placeholder="0.00"
+                  placeholder="0.00 (opcional)"
                 />
               </>
             )}
@@ -523,42 +541,83 @@ export function CustomerCards({
               </div>
             )}
 
-            {transactionType === 'add' && transactionCard.type === 'prepaid' && (
-              <div className="mb-4 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-3 flex justify-between items-center">
-                <div className="font-semibold text-slate-800 dark:text-slate-100">Restante de Crédito</div>
-                <div className="font-bold text-emerald-600 text-xl">R$ {(transactionCard.balance || 0).toFixed(2)}</div>
-              </div>
-            )}
+            {transactionType === 'add' && transactionCard.type === 'prepaid' && (() => {
+              const creditVal = Math.max(0, parseFloat(transactionAmount) || 0);
+              const discVal = Math.min(creditVal, Math.max(0, parseFloat(transactionDiscount) || 0));
+              const netVal = Math.max(0, creditVal - discVal);
+              return (
+                <div className="mb-4 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-3 space-y-1.5">
+                  <div className="flex justify-between items-center">
+                    <div className="font-semibold text-sm text-slate-800 dark:text-slate-100">Saldo Atual no Cartão</div>
+                    <div className="font-bold text-emerald-600 text-lg tabular-nums">R$ {(transactionCard.balance || 0).toFixed(2)}</div>
+                  </div>
+                  {creditVal > 0 && (
+                    <div className="pt-1.5 border-t border-slate-200 dark:border-slate-700 text-xs space-y-1 tabular-nums">
+                      <div className="flex justify-between text-slate-600 dark:text-slate-300">
+                        <span>Crédito adicionado ao cartão:</span>
+                        <span className="font-bold text-emerald-700 dark:text-emerald-400">+ R$ {creditVal.toFixed(2)}</span>
+                      </div>
+                      {discVal > 0 && (
+                        <div className="flex justify-between text-amber-700 dark:text-amber-400">
+                          <span>Desconto aplicado pelo operador:</span>
+                          <span className="font-bold">- R$ {discVal.toFixed(2)}</span>
+                        </div>
+                      )}
+                      <div className="flex justify-between text-sm font-bold pt-1 border-t border-slate-200/70 dark:border-slate-700 text-slate-900 dark:text-slate-100">
+                        <span>{transactionPaymentMethod === 'fiado' ? 'Dívida gerada no Fiado:' : 'Valor cobrado no Caixa:'}</span>
+                        <span className={transactionPaymentMethod === 'fiado' ? 'text-orange-600 dark:text-orange-400' : 'text-emerald-700 dark:text-emerald-400'}>
+                          R$ {netVal.toFixed(2)}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {transactionType === 'add' && (
               <div className="mb-6">
                 <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">Forma de Pagamento</label>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   <button
+                    type="button"
                     onClick={() => setTransactionPaymentMethod('cash')}
                     className={`py-2 px-3 border rounded-xl font-bold text-sm transition-colors ${
                       transactionPaymentMethod === 'cash'
-                        ? 'bg-blue-50 border-blue-200 text-blue-700'
+                        ? 'bg-blue-50 border-blue-200 text-blue-700 dark:bg-blue-950/60 dark:border-blue-700 dark:text-blue-300'
                         : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
                     }`}
                   >
                     Dinheiro
                   </button>
                   <button
+                    type="button"
                     onClick={() => setTransactionPaymentMethod('machine')}
                     className={`py-2 px-3 border rounded-xl font-bold text-sm transition-colors ${
                       transactionPaymentMethod === 'machine'
-                        ? 'bg-blue-50 border-blue-200 text-blue-700'
+                        ? 'bg-blue-50 border-blue-200 text-blue-700 dark:bg-blue-950/60 dark:border-blue-700 dark:text-blue-300'
                         : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
                     }`}
                   >
                     Máquina
                   </button>
                   <button
+                    type="button"
+                    onClick={() => setTransactionPaymentMethod('pix')}
+                    className={`py-2 px-3 border rounded-xl font-bold text-sm transition-colors ${
+                      transactionPaymentMethod === 'pix'
+                        ? 'bg-blue-50 border-blue-200 text-blue-700 dark:bg-blue-950/60 dark:border-blue-700 dark:text-blue-300'
+                        : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                    }`}
+                  >
+                    PIX
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setTransactionPaymentMethod('fiado')}
                     className={`py-2 px-3 border rounded-xl font-bold text-sm transition-colors ${
                       transactionPaymentMethod === 'fiado'
-                        ? 'bg-blue-50 border-blue-200 text-blue-700'
+                        ? 'bg-orange-50 border-orange-300 text-orange-700 dark:bg-orange-950/60 dark:border-orange-700 dark:text-orange-300'
                         : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
                     }`}
                   >
@@ -584,7 +643,11 @@ export function CustomerCards({
                 onClick={async () => {
                   const amt = parseFloat(transactionAmount);
                   if (isNaN(amt) || amt <= 0) return;
-                  const discount = parseFloat(transactionDiscount) || 0;
+                  const rawDiscount = Math.max(0, parseFloat(transactionDiscount) || 0);
+                  const discount = transactionCard.type === 'prepaid' ? Math.min(amt, rawDiscount) : rawDiscount;
+                  const netCharge = transactionCard.type === 'prepaid'
+                    ? Number(Math.max(0, amt - discount).toFixed(2))
+                    : amt;
 
                   let newBalance = Number(transactionCard.balance) || 0;
                   let updateData: Partial<CustomerCard> = { balance: newBalance };
@@ -594,7 +657,8 @@ export function CustomerCards({
                     else newBalance = Math.max(0, newBalance - amt - discount);
 
                     updateData.balance = newBalance;
-                    updateData.lastPaymentMethod = transactionPaymentMethod;
+                    updateData.lastPaymentMethod =
+                      transactionPaymentMethod === 'fiado' && netCharge <= 0 ? 'cash' : transactionPaymentMethod;
                   } else {
                     if (transactionCard.type === 'prepaid') newBalance = Math.max(0, newBalance - amt);
                     else newBalance += amt;
@@ -609,24 +673,35 @@ export function CustomerCards({
                       ? 'DINHEIRO'
                       : transactionPaymentMethod === 'machine'
                         ? 'MÁQUINA'
-                        : 'FIADO';
+                        : transactionPaymentMethod === 'pix'
+                          ? 'PIX'
+                          : 'FIADO';
+
+                  const discountTag =
+                    discount > 0
+                      ? transactionCard.type === 'prepaid'
+                        ? ` (Crédito R$ ${amt.toFixed(2)} · Desc. R$ ${discount.toFixed(2)}${activeOperator ? ` · Op: ${activeOperator}` : ''})`
+                        : ` (Desc. R$ ${discount.toFixed(2)}${activeOperator ? ` · Op: ${activeOperator}` : ''})`
+                      : '';
 
                   await onAddTransaction({
                     description:
                       transactionType === 'add'
-                        ? `${transactionCard.type === 'prepaid' ? 'Recarga Pré-pago' : 'Pgto. Conta Pós-pago'}: Cartão ${transactionCard.cardNumber} (${transactionCard.ownerName}) (${paymentStr})${
-                            transactionCard.type === 'postpaid' && discount > 0 ? ` (Desc. R$${discount.toFixed(2)})` : ''
-                          }`
+                        ? `${transactionCard.type === 'prepaid' ? 'Recarga Pré-pago' : 'Pgto. Conta Pós-pago'}: Cartão ${transactionCard.cardNumber} (${transactionCard.ownerName}) (${paymentStr})${discountTag}`
                         : `Estorno ${transactionCard.type === 'prepaid' ? 'Pré-pago' : 'Pós-pago'}: Cartão ${transactionCard.cardNumber} (${transactionCard.ownerName})`,
-                    amount: amt,
+                    amount: transactionType === 'add' ? netCharge : amt,
                     date: Date.now(),
                     type: transactionType === 'add' ? 'income' : 'expense',
                     paymentMethod: transactionType === 'add' ? transactionPaymentMethod : undefined,
+                    ...(activeOperator ? { operator: activeOperator } : {}),
+                    ...(transactionType === 'add' && discount > 0 ? { fiadoDiscountAmount: discount } : {}),
                     cardId: transactionCard.id,
                     cardNumber: transactionCard.cardNumber,
                     ownerName: transactionCard.ownerName,
                     ...(transactionType === 'add' && transactionPaymentMethod === 'fiado'
-                      ? { isFiadoPaid: false, fiadoPaidAmount: 0 }
+                      ? netCharge <= 0
+                        ? { isFiadoPaid: true, fiadoPaidAmount: 0 }
+                        : { isFiadoPaid: false, fiadoPaidAmount: 0 }
                       : {})
                   });
 

@@ -277,7 +277,7 @@ export async function checkOutVehicle(id, price, paymentMethod, checkOutTime, cu
   return { ...rows[0], price: rows[0].price !== null && rows[0].price !== undefined ? parseFloat(rows[0].price) : undefined, cardLost: !!rows[0].cardLost };
 }
 
-export async function payFiado(id, paymentMethod, paymentDate, amountToPay) {
+export async function payFiado(id, paymentMethod, paymentDate, amountToPay, discountAmount = 0) {
   if (!isDbConnected) throw new Error("A conexão com o banco de dados falhou: " + dbConnectionError);
   
   // try to add columns if they don't exist
@@ -286,6 +286,7 @@ export async function payFiado(id, paymentMethod, paymentDate, amountToPay) {
     await getPool().query('ALTER TABLE vehicles ADD COLUMN fiadoPaymentDate BIGINT');
     await getPool().query('ALTER TABLE vehicles ADD COLUMN fiadoPaymentMethod VARCHAR(50)');
     await getPool().query('ALTER TABLE vehicles ADD COLUMN fiadoPaidAmount DECIMAL(10, 2) DEFAULT 0.00');
+    await getPool().query('ALTER TABLE vehicles ADD COLUMN fiadoDiscountAmount DECIMAL(10, 2) DEFAULT 0.00');
   } catch (e) {
     // ignores
   }
@@ -293,20 +294,31 @@ export async function payFiado(id, paymentMethod, paymentDate, amountToPay) {
   const [currentRows] = await getPool().query('SELECT * FROM vehicles WHERE id = ?', [id]);
   if (!currentRows || currentRows.length === 0) return null;
   const currentData = currentRows[0];
+  const totalPrice = currentData.price ? parseFloat(currentData.price) : 0;
   const currentPaid = currentData.fiadoPaidAmount ? parseFloat(currentData.fiadoPaidAmount) : 0;
-  const newPaid = currentPaid + amountToPay;
-  const isFullyPaid = newPaid >= (currentData.price ? parseFloat(currentData.price) : 0);
+  const currentDiscount = currentData.fiadoDiscountAmount ? parseFloat(currentData.fiadoDiscountAmount) : 0;
+  const remainingBefore = Math.max(0, totalPrice - currentPaid);
+  const appliedPay = Math.min(remainingBefore, Math.max(0, Number(amountToPay) || 0));
+  const appliedDisc = Math.min(Math.max(0, remainingBefore - appliedPay), Math.max(0, Number(discountAmount) || 0));
+  const newPaid = Math.min(totalPrice, Number((currentPaid + appliedPay + appliedDisc).toFixed(2)));
+  const newDiscount = Number((currentDiscount + appliedDisc).toFixed(2));
+  const isFullyPaid = newPaid >= totalPrice - 0.001;
 
   const query = `
     UPDATE vehicles 
-    SET isFiadoPaid = ?, fiadoPaymentDate = ?, fiadoPaymentMethod = ?, fiadoPaidAmount = ?
+    SET isFiadoPaid = ?, fiadoPaymentDate = ?, fiadoPaymentMethod = ?, fiadoPaidAmount = ?, fiadoDiscountAmount = ?
     WHERE id = ?
   `;
-  await getPool().query(query, [isFullyPaid ? 1 : 0, paymentDate, paymentMethod, newPaid, id]);
+  await getPool().query(query, [isFullyPaid ? 1 : 0, paymentDate, paymentMethod, newPaid, newDiscount, id]);
   
   const [rows] = await getPool().query('SELECT * FROM vehicles WHERE id = ?', [id]);
   if (!rows || rows.length === 0) return null;
-  return { ...rows[0], price: rows[0].price ? parseFloat(rows[0].price) : undefined, fiadoPaidAmount: parseFloat(rows[0].fiadoPaidAmount) };
+  return {
+    ...rows[0],
+    price: rows[0].price ? parseFloat(rows[0].price) : undefined,
+    fiadoPaidAmount: parseFloat(rows[0].fiadoPaidAmount),
+    fiadoDiscountAmount: rows[0].fiadoDiscountAmount ? parseFloat(rows[0].fiadoDiscountAmount) : 0
+  };
 }
 
 export async function reportLostCard(id, lostCardName, lostCardPhone) {
@@ -587,7 +599,7 @@ export async function updateTransaction(id, data) {
   };
 }
 
-export async function payFiadoTransaction(id, paymentMethod, paymentDate, amountToPay) {
+export async function payFiadoTransaction(id, paymentMethod, paymentDate, amountToPay, discountAmount = 0) {
   if (!isDbConnected) throw new Error("A conexão com o banco de dados falhou: " + dbConnectionError);
   try {
     await getPool().query('ALTER TABLE transactions ADD COLUMN paymentMethod VARCHAR(50)');
@@ -595,6 +607,7 @@ export async function payFiadoTransaction(id, paymentMethod, paymentDate, amount
     await getPool().query('ALTER TABLE transactions ADD COLUMN fiadoPaymentDate BIGINT');
     await getPool().query('ALTER TABLE transactions ADD COLUMN fiadoPaymentMethod VARCHAR(50)');
     await getPool().query('ALTER TABLE transactions ADD COLUMN fiadoPaidAmount DECIMAL(10, 2) DEFAULT 0.00');
+    await getPool().query('ALTER TABLE transactions ADD COLUMN fiadoDiscountAmount DECIMAL(10, 2) DEFAULT 0.00');
   } catch (e) {
     // ignore
   }
@@ -602,13 +615,18 @@ export async function payFiadoTransaction(id, paymentMethod, paymentDate, amount
   if (!currentRows || currentRows.length === 0) return null;
   const currentData = currentRows[0];
   const currentPaid = currentData.fiadoPaidAmount ? parseFloat(currentData.fiadoPaidAmount) : 0;
+  const currentDiscount = currentData.fiadoDiscountAmount ? parseFloat(currentData.fiadoDiscountAmount) : 0;
   const totalAmount = currentData.amount ? parseFloat(currentData.amount) : 0;
-  const newPaid = Math.min(totalAmount, currentPaid + Number(amountToPay || 0));
+  const remainingBefore = Math.max(0, totalAmount - currentPaid);
+  const appliedPay = Math.min(remainingBefore, Math.max(0, Number(amountToPay) || 0));
+  const appliedDisc = Math.min(Math.max(0, remainingBefore - appliedPay), Math.max(0, Number(discountAmount) || 0));
+  const newPaid = Math.min(totalAmount, Number((currentPaid + appliedPay + appliedDisc).toFixed(2)));
+  const newDiscount = Number((currentDiscount + appliedDisc).toFixed(2));
   const isFullyPaid = newPaid >= totalAmount - 0.001;
 
   await getPool().query(
-    'UPDATE transactions SET isFiadoPaid = ?, fiadoPaymentDate = ?, fiadoPaymentMethod = ?, fiadoPaidAmount = ? WHERE id = ?',
-    [isFullyPaid ? 1 : 0, paymentDate, paymentMethod, newPaid, id]
+    'UPDATE transactions SET isFiadoPaid = ?, fiadoPaymentDate = ?, fiadoPaymentMethod = ?, fiadoPaidAmount = ?, fiadoDiscountAmount = ? WHERE id = ?',
+    [isFullyPaid ? 1 : 0, paymentDate, paymentMethod, newPaid, newDiscount, id]
   );
 
   const [rows] = await getPool().query('SELECT * FROM transactions WHERE id = ?', [id]);
@@ -617,6 +635,7 @@ export async function payFiadoTransaction(id, paymentMethod, paymentDate, amount
     ...rows[0],
     amount: rows[0].amount ? parseFloat(rows[0].amount) : 0,
     fiadoPaidAmount: rows[0].fiadoPaidAmount ? parseFloat(rows[0].fiadoPaidAmount) : 0,
+    fiadoDiscountAmount: rows[0].fiadoDiscountAmount ? parseFloat(rows[0].fiadoDiscountAmount) : 0,
     isFiadoPaid: !!rows[0].isFiadoPaid
   };
 }

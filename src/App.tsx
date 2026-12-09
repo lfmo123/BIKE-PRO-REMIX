@@ -773,12 +773,13 @@ export default function App() {
     }
   };
 
-  const handlePayFiado = async (vehicleId: string, paymentMethod: string, amount: number, observation?: string) => {
+  const handlePayFiado = async (vehicleId: string, paymentMethod: string, amount: number, observation?: string, discount?: number) => {
     try {
+      const operator = deviceModules.enableOperatorLogin ? activeOperator : activeShift?.operatorName;
       const res = await fetch(`/api/vehicles/${vehicleId}/pay-fiado`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ paymentMethod, amount, observation })
+        body: JSON.stringify({ paymentMethod, amount, discount: discount || 0, observation, operator })
       });
       if (res.ok) {
         fetchVehiclesSync();
@@ -793,13 +794,13 @@ export default function App() {
     }
   };
 
-  const handlePayFiadoTransaction = async (transactionId: string, paymentMethod: string, amount: number, observation?: string) => {
+  const handlePayFiadoTransaction = async (transactionId: string, paymentMethod: string, amount: number, observation?: string, discount?: number) => {
     try {
       const operator = deviceModules.enableOperatorLogin ? activeOperator : activeShift?.operatorName;
       const res = await fetch(`/api/transactions/${transactionId}/pay-fiado`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ paymentMethod, amount, observation, operator })
+        body: JSON.stringify({ paymentMethod, amount, discount: discount || 0, observation, operator })
       });
       if (res.ok) {
         await Promise.all([fetchTransactions(), fetchCustomerCards()]);
@@ -1998,7 +1999,7 @@ export default function App() {
                     shifts={shifts}
                     customerCards={customerCards}
                     spotRentals={spotRentals}
-                    activeOperator={deviceModules.enableOperatorLogin ? activeOperator : undefined}
+                    activeOperator={deviceModules.enableOperatorLogin ? activeOperator : activeShift?.operatorName}
                     deviceConfig={deviceModules}
                     onAddTransaction={handleAddTransaction}
                     onUpdateTransaction={handleUpdateTransaction}
@@ -2059,6 +2060,7 @@ export default function App() {
                     cards={customerCards}
                     vehicles={vehicles}
                     transactions={transactions}
+                    activeOperator={deviceModules.enableOperatorLogin ? activeOperator : activeShift?.operatorName}
                     deviceConfig={deviceModules}
                     onAddCard={handleAddCard}
                     onUpdateCard={handleUpdateCard}

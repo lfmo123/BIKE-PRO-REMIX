@@ -1,7 +1,6 @@
 import fs from 'fs';
 import path from 'path';
 import cron from 'node-cron';
-import { google } from 'googleapis';
 import 'dotenv/config';
 
 // Firebase imports
@@ -12,8 +11,13 @@ import { readDb } from './nodeDb.js';
 const backupsDir = path.resolve(process.cwd(), 'backups');
 
 export function initBackupService(dbType) {
-  if (!fs.existsSync(backupsDir)) {
-    fs.mkdirSync(backupsDir, { recursive: true });
+  try {
+    if (!fs.existsSync(backupsDir)) {
+      fs.mkdirSync(backupsDir, { recursive: true });
+    }
+  } catch (err) {
+    console.error('[Erro Backup] Não foi possível criar diretório de backups:', err);
+    return;
   }
 
   const performBackup = async () => {
@@ -87,6 +91,7 @@ async function uploadToGoogleDrive(filePath) {
   }
   
   try {
+    const { google } = await import('googleapis');
     const credentials = JSON.parse(credentialsJson);
     const auth = new google.auth.GoogleAuth({
       credentials,
